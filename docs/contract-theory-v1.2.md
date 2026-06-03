@@ -436,6 +436,72 @@ None. Pure refactor of the theory pipeline.
 
 ---
 
+## Issue 4: engine-generated executive findings
+
+### Symptom
+
+The contract-viewer page at canonical.agency/contracts/[slug] currently
+hand-writes the "Executive read" section per-slug because no system output
+maps to a buyer-facing summary. That works for one demo, but it means every
+new contract added to the viewer requires manual editorial work, and the
+page silently mixes machine output with human commentary that looks identical
+in voice.
+
+### Root cause
+
+The pipeline produces clauses, attributions, theory findings, and per-party
+scores. Nothing in the pipeline produces the kind of 3-paragraph executive
+summary a procurement or general-counsel reader needs ("this favors the
+customer at X%; what works is Y; what to push back on is Z"). The Executive
+read section on the rendered page is editorial, not generated.
+
+### Fix
+
+Add an executive-findings extraction stage that runs after theory findings
+and persists alongside the profile. Input: the full attribution graph,
+per-party rollup, theory findings, and document_intent. Output: a small
+structured object with three fields:
+
+```python
+class ExecutiveFindings(BaseModel):
+    headline: str           # one paragraph: who favors whom + magnitude evidence
+    working: list[str]      # 1-3 bullets on aligned incentives or working protections
+    push_back: list[str]    # 1-3 bullets on the most consequential asymmetries
+```
+
+Each bullet in `working` and `push_back` must cite source clause ids, the
+same gate the theory layer enforces. A single LLM call is enough; cost
+should be under $0.30 per contract on gpt-4.1-mini.
+
+Persistence: new table `contract_theory.executive_findings`, one row per
+profile. Migration 005.
+
+Adapter: extend `get_contract_profile` MCP/REST surface to include the
+executive findings inline so the viewer renders system output instead of
+hand-written editorial.
+
+### Validation plan
+
+After v1.2 ships, the canonical.agency viewer page can drop the per-slug
+EXECUTIVE_READS map and render `profile.executive_findings.headline` plus
+the two bullet lists. Hand-written editorial would only remain in the
+"Why this matters" section, which is genuinely framing commentary that
+doesn't map to a structural fact.
+
+Manual review: re-run analyze_contract on Annie's Manufacturing. The
+generated headline should land somewhere close to "structurally favorable
+to Annie's at 70% favorability, manufacturer carries 82% of risk." Working
+bullets should surface the volume rebate and cost transparency. Push-back
+bullets should surface the indemnity asymmetry and the exclusivity-
+without-benchmarks.
+
+### Migration impact
+
+One additive migration. Backward compatible. Profiles without
+executive_findings render as before.
+
+---
+
 ## Out of scope for v1.2
 
 Deferred to v1.3 or later:
@@ -467,7 +533,11 @@ Deferred to v1.3 or later:
 7. `validate_asymmetry_recognition` gate
 8. Theory prompt split into base + per-framework
 9. Parallel framework execution in theory.py (test-first)
-10. Re-run on Annie's Amendment + Manufacturing as smoke tests
+10. Migration `005b_executive_findings.sql` (one new table)
+11. `ExecutiveFindings` model + `extract_executive_findings` pipeline stage
+12. Wire executive findings into orchestrator + `get_contract_profile`
+13. Re-run on Annie's Amendment + Manufacturing as smoke tests; drop the
+    per-slug `EXECUTIVE_READS` map from canonical-agency viewer
 
-Issues 1 and 2 are independent. Issue 3 is pure refactor. Any of the three
-can ship first without blocking the others.
+Issues 1, 2, 3, and 4 are independent. Any of the four can ship first
+without blocking the others.
