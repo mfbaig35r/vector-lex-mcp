@@ -151,14 +151,14 @@ def insert_document(
 
 
 def get_document(document_id: str) -> dict | None:
-    """Get a document by ID."""
+    """Get a document by ID, including full_text."""
     with db_cursor() as cur:
         cur.execute(
             """
             SELECT id, file_id, user_id, document_title, document_type,
                    filing_party, case_number, court, judge, filing_date,
                    is_transcript, attorneys, page_count, source_filename,
-                   structured_content, created_at, updated_at
+                   structured_content, created_at, updated_at, full_text
             FROM documents
             WHERE id = %s
             """,
@@ -167,7 +167,9 @@ def get_document(document_id: str) -> dict | None:
         row = cur.fetchone()
         if not row:
             return None
-        return _row_to_document_dict(row)
+        d = _row_to_document_dict(row)
+        d["full_text"] = row[17]
+        return d
 
 
 def list_documents(user_id: str, document_type: str | None = None) -> list[dict]:
