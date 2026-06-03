@@ -33,6 +33,13 @@ app.include_router(search.router)
 app.include_router(rag.router)
 app.include_router(console.router)
 
+# Contract theory (opt-in, env-gated)
+from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
+
+if _ct_settings.contract_theory_enabled:
+    from vectorlex.contract_theory.api.routes import router as _ct_router
+    app.include_router(_ct_router)
+
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):

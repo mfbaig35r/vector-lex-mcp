@@ -1,0 +1,473 @@
+# Contract Theory v1.2 plan
+
+v1.1 closed the obvious overreach (adverse_selection on modifications) and
+introduced confidence on the balance read. Three things remain that would
+materially raise quality, two are correctness fixes, one is latency.
+
+## Issue 1: parent-contract linkage (correctness)
+
+### Symptom
+
+Modification documents (amendments, addenda, side letters, renewals) get
+analyzed in isolation. The Annie's Amendment lives in vectorlex but its
+parent (the original Contract Manufacturing and Packaging Agreement between
+the same parties) does not. With no parent context, the theory layer
+correctly catches what the amendment ADDS but cannot tell whether the
+amendment's silences are "the parent already addresses this" vs "neither
+contract addresses this."
+
+This is what drives the remaining principal_agent / incentive_alignment
+"reaching" findings in v1.1. The LLM cannot rule out "the parent contract
+has performance benchmarks already" so it raises a finding any time the
+modification could plausibly have added them but didn't.
+
+### Root cause
+
+`public.documents` has no parent linkage column. `analyze_contract` in
+`contract_theory.pipeline.orchestrator` has no concept of a related parent
+document to look up.
+
+### Fix
+
+Three layers.
+
+**Stage A: persist the parent linkage.**
+
+```sql
+-- migrations/005_document_parent.sql
+ALTER TABLE public.documents
+    ADD COLUMN IF NOT EXISTS parent_document_id UUID
+        REFERENCES public.documents(id) ON DELETE SET NULL;
+
+CREATE INDEX IF NOT EXISTS idx_documents_parent_id
+    ON public.documents(parent_document_id);
+```
+
+Foreign key with `ON DELETE SET NULL` so deleting a parent leaves orphans
+analyzable, just without parent context.
+
+**Stage B: discover and set the linkage.**
+
+Two paths:
+
+1. *LLM-suggested at ingestion time.* The recital of an amendment names the
+   underlying contract (e.g., "Amendment to Contract Manufacturing and
+   Packaging Agreement"). The core `classify_document` call can be asked to
+   emit a `parent_contract_hint` (filename pattern or party-pair fingerprint).
+   Matching the hint against `documents` for the same `user_id` finds the
+   parent. Soft: produces a candidate, not a guarantee.
+
+2. *Explicit linking.* New MCP tool / FastAPI route:
+   ```
+   link_parent_contract(child_document_id, parent_document_id)
+   ```
+   Sets `parent_document_id` directly. Use this when the LLM hint misses
+   or when the parent is identified after the fact.
+
+For v1.2, ship both. Linking should be a one-line update; LLM hint is
+best-effort and surfaces a candidate the user can confirm.
+
+**Stage C: build and pass parent context to the theory call.**
+
+When `analyze_contract` runs on a modification document with a non-null
+`parent_document_id`, fetch a compact summary of the parent and include it
+in the theory payload:
+
+```python
+parent_context = {
+    "parent_document_type": parent_doc["document_type"],
+    "parent_balance_score": parent_profile["overall_balance_score"],
+    "parent_canonical_types_present": sorted({
+        c["clause_type_canonical"] for c in parent_clauses
+        if c["clause_type_canonical"]
+    }),
+    "parent_key_provisions": [
+        {
+            "heading": c["heading"][:80],
+            "canonical_type": c["clause_type_canonical"],
+            "favored_party_role": _role_of(c["favored_party_id"]),
+        }
+        for c in parent_high_signal_clauses  # top by abs(favorability_delta)
+    ][:30],
+}
+```
+
+This is compact: ~30 rows of clause metadata, no full text. Adds maybe
+2-5K tokens to the modification's theory call. Cost: a few cents per run.
+
+The theory prompt gets a new rule for `modification` intent:
+
+```
+If parent_context is present, you may assume the parent contract already
+addresses every clause_type in parent_canonical_types_present. Do not
+critique the absence of audit rights, performance benchmarks, indemnity,
+insurance, or any other structural feature whose canonical type appears
+in parent_canonical_types_present, unless THIS document specifically
+removes or weakens it.
+
+Findings should focus on what THIS document changes, with the parent's
+existing structure assumed as the baseline.
+```
+
+**Stage D: when parent isn't yet analyzed.**
+
+If `parent_document_id` is set but the parent has no `ContractProfile`,
+the orchestrator has two options:
+
+1. Run `analyze_contract` recursively on the parent first (expensive,
+   could cascade).
+2. Pass a degraded `parent_context` built from the parent's `documents`
+   row + clauses without profile (no balance_score, just clause-type
+   distribution).
+
+Default to option 2 for safety. Add a setting
+`contract_theory_settings.auto_analyze_parent: bool = False` for callers
+who want recursion.
+
+### Validation plan
+
+The Annie's Amendment (`84d14a4e...`) is the canonical test case. Once
+the Manufacturing Agreement is also ingested and analyzed:
+
+1. Run `link_parent_contract` to associate them.
+2. Re-run `analyze_contract` on the Amendment.
+3. Expected: the remaining "reaching" findings (extended_term_without_
+   performance_benchmarks, lack_of_risk_mitigation_for_long_term_commitment)
+   should drop, since the parent contract's audit_rights and quality
+   provisions are surfaced in `parent_canonical_types_present`.
+
+Unit tests in `tests/contract_theory/test_parent_context.py`:
+
+```python
+def test_modification_with_parent_does_not_critique_present_types():
+    # Build a parent profile with audit_rights, quality, insurance present.
+    # Build a modification that only changes pricing.
+    # Verify the theory prompt's payload includes parent_canonical_types_present
+    # and excludes findings about audit_rights / insurance.
+```
+
+### Migration impact
+
+One additive migration (`005_document_parent.sql`). Backward compatible.
+Existing documents have `parent_document_id = NULL` and the modification
+flow continues to work without parent context (just less precise).
+
+---
+
+## Issue 2: per-clause-type attribution validator (correctness)
+
+### Symptom
+
+Clause [33] "10. Indemnification" on the Manufacturing run came back from
+attribution with `favored_party_id = None` and `favorability_delta = 0.0`.
+The text begins "Manufacturer shall indemnify, defend, and hold harmless
+Customer" — a one-way indemnity that should strongly favor customer.
+
+The same pattern affects other clause types that are structurally never
+neutral: indemnification, insurance, exclusivity, non-compete,
+limitation_of_liability, ip_ownership, termination_for_cause, audit_rights.
+When the LLM marks one of these `favored=None`, that is almost always a
+miss, not a real neutrality.
+
+### Root cause
+
+`attribute_clauses` in `contract_theory.pipeline.attribution` runs a single
+batched LLM call per ~10 clauses. The general prompt instructs the model to
+default to neutral when uncertain. For structurally-asymmetric clause types,
+"default to neutral when uncertain" produces false negatives.
+
+### Fix
+
+Two-stage validator.
+
+**Stage A: add `NEVER_NEUTRAL_CLAUSE_TYPES` to config.**
+
+```python
+# contract_theory/config.py
+NEVER_NEUTRAL_CLAUSE_TYPES: frozenset[str] = frozenset({
+    "indemnification",
+    "insurance",
+    "exclusivity",
+    "non_compete",
+    "limitation_of_liability",
+    "termination_for_cause",
+    "termination_for_convenience",
+    "ip_ownership",
+    "audit_rights",
+    "ai_training_rights",
+    "most_favored_nation",
+    "assignment",
+})
+```
+
+Rationale: each of these clause types, when present, allocates risk or
+authority directionally. A genuinely mutual indemnity is rare and even then
+the magnitudes differ.
+
+**Stage B: hint in the original attribution prompt.**
+
+Append to `ATTRIBUTION_PROMPT`:
+
+```
+Clauses with the following canonical types are structurally asymmetric and
+almost never neutral:
+  indemnification, insurance, exclusivity, non_compete,
+  limitation_of_liability, termination_for_cause,
+  termination_for_convenience, ip_ownership, audit_rights,
+  ai_training_rights, most_favored_nation, assignment.
+
+For any clause with one of these canonical types: do NOT default to
+favored_party_id = null. Identify which party is favored even when the
+asymmetry is partially mutual; the favorability_delta can be modest (0.25)
+but it should be non-zero.
+```
+
+**Stage C: post-attribution scan + re-prompt for stragglers.**
+
+After `attribute_clauses` returns, scan results:
+
+```python
+def _identify_stragglers(clauses, attributions):
+    attr_by_clause = {a.clause_id: a for a in attributions}
+    stragglers = []
+    for c in clauses:
+        if c.clause_type_canonical not in NEVER_NEUTRAL_CLAUSE_TYPES:
+            continue
+        if not (c.text or "").strip():
+            continue
+        a = attr_by_clause.get(c.id)
+        if a and a.favored_party_id is None:
+            stragglers.append(c)
+    return stragglers
+```
+
+For each straggler, run a focused single-clause attribution call with a
+sharper prompt:
+
+```
+This clause has canonical_type = <type>. This is a structurally asymmetric
+clause type that allocates risk or authority directionally. Carefully
+identify which party is favored. Avoid returning favored_party_id = null
+unless the clause is genuinely and equally mutual, which is rare.
+```
+
+Replace the original neutral attribution with the re-prompted result.
+
+**Stage D: validation gate update.**
+
+`build_contract_validation_report` in `contract_theory.validation.checks`
+already has `validate_attribution_coverage`. Add a parallel gate that
+counts NEVER_NEUTRAL clauses with `favored_party_id = None` after
+re-prompting:
+
+```python
+def validate_asymmetry_recognition(
+    clauses: list[Clause],
+    attributions: list[ClauseAttribution],
+) -> tuple[float, list[str]]:
+    """Fraction of NEVER_NEUTRAL clauses with a favored party assigned.
+    Returns (coverage, warnings). Stragglers after re-prompting will be
+    flagged as warnings but not block the run.
+    """
+```
+
+Threshold: >= 0.90 means at most 1 in 10 asymmetric clauses came back
+neutral. Below that triggers a warning, not a failure.
+
+### Validation plan
+
+Re-run the persisted Manufacturing analysis (after `analyze_contract` is
+re-invoked under v1.2). Expected: clause [33] Indemnification now has
+`favored_party_id` pointing at Annie's, `favorability_delta >= 0.5`,
+`risk_bearer_party_id` pointing at Little Lady.
+
+Unit test in `tests/contract_theory/test_attribution_validator.py`:
+
+```python
+def test_never_neutral_set_covers_canonical_types():
+    # Every entry in NEVER_NEUTRAL_CLAUSE_TYPES must be in CANONICAL_CLAUSE_TYPES.
+
+def test_identify_stragglers_finds_neutral_indemnity():
+    # Build a clause(canonical='indemnification', text=...) and a neutral
+    # attribution. _identify_stragglers should return it.
+
+def test_identify_stragglers_ignores_neutral_pricing():
+    # Pricing CAN be neutral, so a neutral attribution on pricing should
+    # NOT show up as a straggler.
+```
+
+### Migration impact
+
+None. All changes are at the pipeline/validation layer. Attribution rows
+are written exactly as they are today; we just write them MORE accurately
+after the re-prompt.
+
+---
+
+## Issue 3: per-framework theory call (latency)
+
+### Symptom
+
+`extract_theory_findings` issues a single LLM call asking for findings across
+all five frameworks. On the Manufacturing run this took ~6.5 minutes. On
+smaller documents it ranges 10-40 seconds. The cost is the same regardless
+of split; the latency is the cost.
+
+### Root cause
+
+`contract_theory.pipeline.theory._call_llm` makes one synchronous OpenAI
+call with the full prompt + full clause payload. The model has to reason
+across five frameworks in series within one response.
+
+### Fix
+
+Parallelize. Five concurrent calls, one per framework, each with a
+framework-specific prompt variant.
+
+**Stage A: split THEORY_FINDINGS_PROMPT into a base + per-framework body.**
+
+```python
+# contract_theory/prompts.py
+THEORY_PROMPT_BASE = """\
+You are a contract theorist analyzing a commercial contract using the
+analytic frameworks of Hart, Holmström, and Williamson.
+
+You will be given a DOCUMENT_INTENT, a list of PARTIES, the CONTRACT
+PROFILE, and a list of CLAUSES with attribution data.
+
+<<intent-specific guidance, same as today>>
+
+<<output schema, same as today>>
+"""
+
+THEORY_FRAMEWORK_PROMPTS = {
+    "incentive_alignment": """Apply only the incentive_alignment lens. ...""",
+    "moral_hazard":        """Apply only the moral_hazard lens. ...""",
+    "adverse_selection":   """Apply only the adverse_selection lens. ...""",
+    "principal_agent":     """Apply only the principal_agent lens. ...""",
+    "risk_transfer":       """Apply only the risk_transfer lens. ...""",
+}
+```
+
+Per-framework prompts can be sharper because the model only needs to
+reason in one framework at a time.
+
+**Stage B: parallel calls.**
+
+```python
+# contract_theory/pipeline/theory.py
+import concurrent.futures
+
+def extract_theory_findings(...):
+    payload = _build_payload(...)
+
+    if document_intent == "modification":
+        active_frameworks = [f for f in THEORY_FRAMEWORK_PROMPTS
+                             if f != "adverse_selection"]
+    else:
+        active_frameworks = list(THEORY_FRAMEWORK_PROMPTS.keys())
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+        futures = {
+            pool.submit(_call_framework, fw, payload): fw
+            for fw in active_frameworks
+        }
+        raw_findings = []
+        for fut in concurrent.futures.as_completed(futures):
+            try:
+                raw_findings.extend(fut.result())
+            except Exception as exc:
+                logger.warning("framework %s failed: %s", futures[fut], exc)
+
+    # validation and dedup same as today
+```
+
+ThreadPoolExecutor with the sync OpenAI client is the simplest option.
+Async would also work but requires adopting `AsyncOpenAI` more broadly.
+
+**Stage C: per-framework retry isolation.**
+
+Today, if the single LLM call fails, the whole findings list comes back
+empty. With per-framework split, one framework failing leaves the others
+intact. Log the failure, return the rest. The validation report's
+`scoring_evidence_coverage` already tolerates fewer findings.
+
+**Stage D: respect rate limits.**
+
+Five concurrent calls per `analyze_contract` invocation. On Anthropic/
+OpenAI tier 1, this is usually safe. Add a `max_concurrent_framework_calls`
+setting (default 5) so this can be throttled per-tenant if needed:
+
+```python
+class ContractTheorySettings(BaseSettings):
+    ...
+    max_concurrent_framework_calls: int = 5
+```
+
+### Validation plan
+
+Re-run the Manufacturing analysis. Expected wall time on the findings
+stage: roughly 1/3 to 1/5 of the current ~6 minutes, depending on tail
+latency. Total findings count should be similar (~5-10 across all
+frameworks; the per-framework split tends to produce slightly more
+findings because each framework's prompt gets the model's full attention).
+
+Cost should be approximately equal: same total input + output tokens,
+just split across more calls.
+
+Unit tests:
+
+```python
+def test_parallel_framework_split_returns_findings_from_each():
+    # Mock _call_framework to return one finding per framework.
+    # Verify the aggregate result has one finding per active framework.
+
+def test_modification_skips_adverse_selection_framework():
+    # document_intent="modification" -> adverse_selection prompt not invoked.
+
+def test_framework_failure_isolated():
+    # Mock one framework call to raise. Verify other frameworks return
+    # their findings and the failure is logged.
+```
+
+### Migration impact
+
+None. Pure refactor of the theory pipeline.
+
+---
+
+## Out of scope for v1.2
+
+Deferred to v1.3 or later:
+
+- **Cross-reference resolution**: clauses citing other clauses by section
+  number ("subject to Section 12.3") are currently stored with empty
+  `cross_references`. Resolving these would need a post-segmentation pass
+  that scans clause text for section references and matches against
+  clause_path. Useful for navigation and dependency graphs but not
+  blocking analysis correctness.
+- **LLM-driven contract comparison**: `compare_contracts(doc_a, doc_b)`
+  has DB primitives (`contract_theory.comparisons` table) but no
+  comparison pipeline. The natural design: align clauses by canonical_type,
+  diff the attributions, summarize the favorability shifts. v1.3 work.
+- **External-corpus benchmarking**: percentile scoring against Stanford MCC
+  or SEC EDGAR Exhibit 10 corpus. The plumbing exists
+  (`PartyAnalysis.benchmark_percentile`, `ContractProfile.benchmark_corpus`)
+  but nothing populates them. Requires corpus ingestion and percentile
+  computation infrastructure. Big lift, deferred.
+
+## Suggested commit ordering
+
+1. Migration `005_document_parent.sql` (parent linkage)
+2. `link_parent_contract` MCP tool + FastAPI route
+3. Parent-context payload builder in orchestrator (test-first)
+4. Theory prompt update for parent_context
+5. `NEVER_NEUTRAL_CLAUSE_TYPES` + attribution prompt hint
+6. Straggler scan + re-prompt in attribution.py (test-first)
+7. `validate_asymmetry_recognition` gate
+8. Theory prompt split into base + per-framework
+9. Parallel framework execution in theory.py (test-first)
+10. Re-run on Annie's Amendment + Manufacturing as smoke tests
+
+Issues 1 and 2 are independent. Issue 3 is pure refactor. Any of the three
+can ship first without blocking the others.

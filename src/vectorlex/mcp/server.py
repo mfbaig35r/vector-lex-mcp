@@ -363,3 +363,14 @@ def update_memory_record(
 def get_memory_statistics(user_id: str) -> dict:
     """Get aggregate stats about the user's memory store."""
     return memory_stats(user_id)
+
+
+# ---------------------------------------------------------------------------
+# Contract theory (opt-in, env-gated)
+# ---------------------------------------------------------------------------
+
+from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
+
+if _ct_settings.contract_theory_enabled:
+    from vectorlex.contract_theory.mcp.tools import register_contract_theory_tools
+    register_contract_theory_tools(mcp)
