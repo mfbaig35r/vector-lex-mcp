@@ -263,21 +263,19 @@ def _collect_section_types(sections: list[dict], acc: Counter | None = None) -> 
     return acc
 
 
-def _summarize(clauses, section_type_dist: Counter, parties=None, attributions=None, val_report=None) -> dict:
+def _summarize(
+    clauses, section_type_dist: Counter, parties=None, attributions=None, val_report=None
+) -> dict:
     """Compact, human-readable summary that prints first in the output for eyeball
     checks before scrolling the full clause list.
     """
-    canonical = Counter(
-        c.clause_type_canonical for c in clauses if c.clause_type_canonical
-    )
+    canonical = Counter(c.clause_type_canonical for c in clauses if c.clause_type_canonical)
     raw_samples = [
         {"path": c.clause_path, "heading": c.heading, "raw": c.clause_type_raw}
         for c in clauses[:10]
     ]
     enforceability = Counter(c.enforceability for c in clauses)
-    unclassified = sum(
-        1 for c in clauses if not c.clause_type_raw and not c.clause_type_canonical
-    )
+    unclassified = sum(1 for c in clauses if not c.clause_type_raw and not c.clause_type_canonical)
     party_summary = []
     if parties:
         party_summary = [
@@ -309,14 +307,16 @@ def _summarize(clauses, section_type_dist: Counter, parties=None, attributions=N
                 risk_bearer_counts[a.risk_bearer_party_id] += 1
         party_rollup = []
         for pid, p in party_by_id.items():
-            party_rollup.append({
-                "canonical_name": p.canonical_name,
-                "role": p.role,
-                "favored_clause_count": favored_counts.get(pid, 0),
-                "favorability_total": round(favored_delta_sum.get(pid, 0.0), 3),
-                "obligation_count": obligation_counts.get(pid, 0),
-                "risk_bearer_count": risk_bearer_counts.get(pid, 0),
-            })
+            party_rollup.append(
+                {
+                    "canonical_name": p.canonical_name,
+                    "role": p.role,
+                    "favored_clause_count": favored_counts.get(pid, 0),
+                    "favorability_total": round(favored_delta_sum.get(pid, 0.0), 3),
+                    "obligation_count": obligation_counts.get(pid, 0),
+                    "risk_bearer_count": risk_bearer_counts.get(pid, 0),
+                }
+            )
     else:
         party_rollup = []
 
@@ -330,11 +330,11 @@ def _summarize(clauses, section_type_dist: Counter, parties=None, attributions=N
         "party_count": len(parties) if parties else 0,
         "parties": party_summary,
         "attribution_count": len(attributions) if attributions else 0,
-        "attributions_with_favored_party": sum(1 for a in (attributions or []) if a.favored_party_id),
-        "party_rollup": party_rollup,
-        "validation": (
-            val_report.model_dump() if val_report else None
+        "attributions_with_favored_party": sum(
+            1 for a in (attributions or []) if a.favored_party_id
         ),
+        "party_rollup": party_rollup,
+        "validation": (val_report.model_dump() if val_report else None),
         "first_10_clauses": raw_samples,
     }
 

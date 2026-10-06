@@ -6,8 +6,8 @@ import json
 import logging
 import uuid
 
-from ...core.db.connection import db_cursor, db_transaction
-from ..models.scoring import ContractProfile, PartyAnalysis
+from ...core.db.connection import db_cursor
+from ..models.scoring import ContractProfile
 from ..models.validation import ContractValidationReport
 
 logger = logging.getLogger(__name__)

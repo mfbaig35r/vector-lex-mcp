@@ -10,11 +10,9 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
 
 from vectorlex.contract_theory.config import (
     CONTRACT_DOCUMENT_TYPES,
-    DOCUMENT_INTENT_MAP,
     derive_document_intent,
 )
 from vectorlex.contract_theory.models.attribution import ClauseAttribution
@@ -74,9 +72,7 @@ def test_balance_pulls_to_neutral_on_small_sample():
     Without smoothing this is balance=0.0. With smoothing it should pull
     meaningfully toward neutral.
     """
-    clauses, parties, attributions = _make_setup(
-        {"PartyA": [0.5, 0.5], "PartyB": []}
-    )
+    clauses, parties, attributions = _make_setup({"PartyA": [0.5, 0.5], "PartyB": []})
     profile = compute_contract_profile("doc-test", clauses, parties, attributions)
     assert 0.6 <= profile.overall_balance_score <= 0.75, (
         f"expected smoothed balance ~0.667, got {profile.overall_balance_score}"
@@ -95,10 +91,8 @@ def test_balance_stable_on_large_sample():
     Smoothing should barely move the unsmoothed 0.494 balance.
     """
     a_deltas = [0.75] * 9 + [0.5] * 14  # 23 clauses, sum 13.75
-    b_deltas = [0.75] * 2 + [0.5] * 6   # 8 clauses, sum 4.5
-    clauses, parties, attributions = _make_setup(
-        {"PartyA": a_deltas, "PartyB": b_deltas}
-    )
+    b_deltas = [0.75] * 2 + [0.5] * 6  # 8 clauses, sum 4.5
+    clauses, parties, attributions = _make_setup({"PartyA": a_deltas, "PartyB": b_deltas})
     profile = compute_contract_profile("doc-test", clauses, parties, attributions)
     # Expected smoothed balance ~0.544 (vs unsmoothed 0.494). The unsmoothed
     # number comes out lower here than the v1.1 doc estimate because we
@@ -158,9 +152,7 @@ def test_confidence_rises_with_observed_delta():
     zero (correctly) so a fair test must give each party something.
     """
     # 4 clauses, A=1.0 B=1.0 (total mass per party = 1.0)
-    _, p_small, a_small = _make_setup(
-        {"PartyA": [0.5, 0.5], "PartyB": [0.5, 0.5]}
-    )
+    _, p_small, a_small = _make_setup({"PartyA": [0.5, 0.5], "PartyB": [0.5, 0.5]})
     c_small = [
         Clause(id=a.clause_id, document_id="doc-test", clause_index=i, text="x")
         for i, a in enumerate(a_small)
@@ -168,9 +160,7 @@ def test_confidence_rises_with_observed_delta():
     small = compute_contract_profile("doc-test", c_small, p_small, a_small)
 
     # 20 clauses, A=5.0 B=5.0 (total mass per party = 5.0)
-    _, p_big, a_big = _make_setup(
-        {"PartyA": [0.5] * 10, "PartyB": [0.5] * 10}
-    )
+    _, p_big, a_big = _make_setup({"PartyA": [0.5] * 10, "PartyB": [0.5] * 10})
     c_big = [
         Clause(id=a.clause_id, document_id="doc-test", clause_index=i, text="x")
         for i, a in enumerate(a_big)
@@ -185,9 +175,7 @@ def test_confidence_rises_with_observed_delta():
 
 def test_per_party_favorability_confidence_present():
     """Each PartyAnalysis should carry its own favorability_confidence."""
-    clauses, parties, attributions = _make_setup(
-        {"PartyA": [0.5, 0.5], "PartyB": []}
-    )
+    clauses, parties, attributions = _make_setup({"PartyA": [0.5, 0.5], "PartyB": []})
     profile = compute_contract_profile("doc-test", clauses, parties, attributions)
     for pa in profile.party_analysis:
         assert 0.0 <= pa.favorability_confidence <= 1.0

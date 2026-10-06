@@ -8,6 +8,8 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
+
 from .routes import console, documents, health, process, rag, search
 
 logger = logging.getLogger(__name__)
@@ -34,10 +36,9 @@ app.include_router(rag.router)
 app.include_router(console.router)
 
 # Contract theory (opt-in, env-gated)
-from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
-
 if _ct_settings.contract_theory_enabled:
     from vectorlex.contract_theory.api.routes import router as _ct_router
+
     app.include_router(_ct_router)
 
 

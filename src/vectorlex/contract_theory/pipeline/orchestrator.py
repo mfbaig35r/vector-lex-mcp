@@ -90,9 +90,7 @@ def analyze_contract(
 
     document_type = doc.get("document_type") or "unknown"
     if document_type.lower() == "unknown":
-        logger.warning(
-            "Document %s has document_type=unknown; running anyway", document_id
-        )
+        logger.warning("Document %s has document_type=unknown; running anyway", document_id)
     document_intent = derive_document_intent(document_type)
     logger.info(
         "document_type=%s -> document_intent=%s",
@@ -223,7 +221,7 @@ def analyze_contract(
             attributions=attributions,
             document_intent=document_intent,
         )
-    except Exception as exc:
+    except Exception:
         logger.exception("theory findings extraction failed; continuing without findings")
         findings = []
 

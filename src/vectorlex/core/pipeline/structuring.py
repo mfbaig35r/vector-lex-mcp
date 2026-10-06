@@ -35,9 +35,7 @@ def _structure_single(full_text: str, document_type: str, filename: str) -> dict
     client = get_client()
 
     user_msg = (
-        f"Document: {filename}\n"
-        f"Type: {document_type}\n\n"
-        f"--- FULL TEXT ---\n{full_text[:100_000]}"
+        f"Document: {filename}\nType: {document_type}\n\n--- FULL TEXT ---\n{full_text[:100_000]}"
     )
 
     response = client.chat.completions.create(

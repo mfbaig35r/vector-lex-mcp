@@ -59,7 +59,6 @@ def attribute_clauses(
     valid_party_ids = {p.id for p in parties if p.id}
 
     classifiable = [c for c in clauses if c.id and (c.text or "").strip()]
-    by_index = {c.clause_index: c for c in classifiable}
 
     out: list[ClauseAttribution] = []
     handled_clause_ids: set[str] = set()

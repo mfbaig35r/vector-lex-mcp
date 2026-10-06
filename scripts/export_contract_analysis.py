@@ -58,8 +58,7 @@ def main() -> int:
     profile = get_profile(args.document_id)
     if not profile:
         print(
-            f"no contract profile for document {args.document_id}; "
-            "has analyze_contract been run?",
+            f"no contract profile for document {args.document_id}; has analyze_contract been run?",
             file=sys.stderr,
         )
         return 2

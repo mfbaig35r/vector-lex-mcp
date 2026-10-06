@@ -76,6 +76,7 @@ def chunk_document(
 
 # -- Transcript chunking ---
 
+
 def _chunk_transcript(doc: LegalDocument, target_chars: int) -> list[dict]:
     """Group consecutive transcript turns into chunks of ~target_chars."""
     turns = doc.transcript_turns
@@ -133,20 +134,25 @@ def _finalize_transcript_chunk(turns: list) -> dict:
 
 # -- Section-based chunking ---
 
+
 def _chunk_sections(doc: LegalDocument, target_chars: int, overlap: int) -> list[dict]:
     """One chunk per section; split large sections on paragraph boundaries."""
     chunks: list[dict] = []
 
     for section in doc.sections:
-        _chunk_one_section(section, parent_heading=None, chunks=chunks,
-                           target_chars=target_chars, overlap=overlap)
+        _chunk_one_section(
+            section, parent_heading=None, chunks=chunks, target_chars=target_chars, overlap=overlap
+        )
 
     return chunks
 
 
 def _chunk_one_section(
-    section, parent_heading: str | None, chunks: list[dict],
-    target_chars: int, overlap: int,
+    section,
+    parent_heading: str | None,
+    chunks: list[dict],
+    target_chars: int,
+    overlap: int,
 ):
     """Recursively chunk a section and its subsections."""
     heading = section.heading
@@ -160,48 +166,63 @@ def _chunk_one_section(
     if content:
         if len(content) <= target_chars:
             text = f"{display_heading}\n\n{content}" if display_heading else content
-            chunks.append({
-                "text": text,
-                "section_type": section.section_type,
-                "section_heading": display_heading,
-                "page_start": section.page_start,
-                "page_end": section.page_end,
-            })
-        else:
-            para_chunks = _split_paragraphs(content, display_heading, target_chars, overlap)
-            for pc in para_chunks:
-                chunks.append({
-                    "text": pc,
+            chunks.append(
+                {
+                    "text": text,
                     "section_type": section.section_type,
                     "section_heading": display_heading,
                     "page_start": section.page_start,
                     "page_end": section.page_end,
-                })
+                }
+            )
+        else:
+            para_chunks = _split_paragraphs(content, display_heading, target_chars, overlap)
+            for pc in para_chunks:
+                chunks.append(
+                    {
+                        "text": pc,
+                        "section_type": section.section_type,
+                        "section_heading": display_heading,
+                        "page_start": section.page_start,
+                        "page_end": section.page_end,
+                    }
+                )
 
     for sub in section.subsections:
-        _chunk_one_section(sub, parent_heading=display_heading, chunks=chunks,
-                           target_chars=target_chars, overlap=overlap)
+        _chunk_one_section(
+            sub,
+            parent_heading=display_heading,
+            chunks=chunks,
+            target_chars=target_chars,
+            overlap=overlap,
+        )
 
 
 # -- Fallback text chunking ---
 
+
 def _chunk_fallback_text(
-    doc: LegalDocument, target_chars: int, overlap: int,
+    doc: LegalDocument,
+    target_chars: int,
+    overlap: int,
 ) -> list[dict]:
     """Split full_text on paragraph boundaries when no sections exist."""
     text = doc.full_text.strip()
     if not text:
         return []
 
-    para_chunks = _split_paragraphs(text, heading=None,
-                                     target_chars=target_chars, overlap=overlap)
+    para_chunks = _split_paragraphs(text, heading=None, target_chars=target_chars, overlap=overlap)
     return [{"text": pc, "section_type": "full_text"} for pc in para_chunks]
 
 
 # -- Shared paragraph splitter ---
 
+
 def _split_paragraphs(
-    text: str, heading: str | None, target_chars: int, overlap: int,
+    text: str,
+    heading: str | None,
+    target_chars: int,
+    overlap: int,
 ) -> list[str]:
     """Split text on paragraph boundaries at ~target_chars with overlap."""
     paragraphs = re.split(r"\n{2,}", text)
@@ -245,6 +266,7 @@ def _split_paragraphs(
 
 # -- LLM enrichment ---
 
+
 def _enrich_chunks(chunks: list[DocumentChunk], document_type: str) -> list[DocumentChunk]:
     """Call LLM to enrich chunks with topic, key_concepts, and relevance."""
     chunk_summaries = []
@@ -286,9 +308,7 @@ def _enrich_chunks(chunks: list[DocumentChunk], document_type: str) -> list[Docu
                 chunk.relevance = e.get("relevance")
 
         enriched_count = sum(1 for c in chunks if c.topic)
-        logger.info(
-            f"Enriched {enriched_count}/{len(chunks)} chunks for {chunks[0].document_id}"
-        )
+        logger.info(f"Enriched {enriched_count}/{len(chunks)} chunks for {chunks[0].document_id}")
 
     except Exception as e:
         logger.error(f"LLM enrichment failed, returning unenriched chunks: {e}")

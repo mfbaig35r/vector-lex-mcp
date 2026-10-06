@@ -199,9 +199,7 @@ def _build_finding(
     source_ids = raw.get("source_clause_ids") or []
     if not isinstance(source_ids, list):
         return None
-    cleaned_source_ids = [
-        s for s in source_ids if isinstance(s, str) and s in valid_clause_ids
-    ]
+    cleaned_source_ids = [s for s in source_ids if isinstance(s, str) and s in valid_clause_ids]
     if not cleaned_source_ids:
         # The strict "no bare opinions" gate. A finding without sourced clauses
         # is exactly the kind of LLM-opinion-in-math-clothing we want to keep

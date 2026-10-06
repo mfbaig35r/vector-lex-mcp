@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import date, datetime
+from datetime import date
 from typing import Any
 
-from .connection import db_cursor, db_transaction
+from .connection import db_cursor
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 # File record lookups (existing tables from file-ingestion package)
 # ---------------------------------------------------------------------------
+
 
 def get_file_record(file_id: str) -> dict | None:
     """Look up a file record from the files table."""
@@ -56,6 +57,7 @@ def update_file_processing_status(file_id: str, status: str) -> None:
 # Processing runs (existing table from file-ingestion package)
 # ---------------------------------------------------------------------------
 
+
 def create_processing_run(file_id: str) -> str:
     """Create a new file_processing_runs row. Returns run_id."""
     run_id = str(uuid.uuid4())
@@ -90,6 +92,7 @@ def complete_processing_run(
 # ---------------------------------------------------------------------------
 # Document CRUD
 # ---------------------------------------------------------------------------
+
 
 def insert_document(
     file_id: str,
@@ -240,8 +243,14 @@ def insert_validation(
             ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
             """,
             [
-                val_id, document_id, structuring_coverage, chunking_coverage,
-                end_to_end_coverage, passed, warnings, missing_segments,
+                val_id,
+                document_id,
+                structuring_coverage,
+                chunking_coverage,
+                end_to_end_coverage,
+                passed,
+                warnings,
+                missing_segments,
             ],
         )
     return val_id

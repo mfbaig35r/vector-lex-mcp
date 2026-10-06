@@ -132,8 +132,7 @@ def build_contract_validation_report(
         )
     if not score_ok:
         warnings.append(
-            f"scoring evidence {score_cov:.1%} below threshold "
-            f"{s.scoring_evidence_threshold:.0%}"
+            f"scoring evidence {score_cov:.1%} below threshold {s.scoring_evidence_threshold:.0%}"
         )
 
     return ContractValidationReport(

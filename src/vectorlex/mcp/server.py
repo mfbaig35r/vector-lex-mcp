@@ -6,6 +6,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 
+from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
 from vectorlex.core.db.chunks import get_chunks_for_document
 from vectorlex.core.db.documents import (
     get_document,
@@ -26,7 +27,9 @@ from vectorlex.core.db.memories import (
 from vectorlex.core.pipeline.orchestrator import run_pipeline
 from vectorlex.core.search.pgvector import search
 
-mcp = FastMCP("Vector Lex", instructions="""\
+mcp = FastMCP(
+    "Vector Lex",
+    instructions="""\
 Legal document intelligence server. Processes uploaded PDFs into searchable,
 structured documents with vector embeddings backed by Supabase PostgreSQL.
 
@@ -77,12 +80,14 @@ Use this to save and recall analytical work across sessions.
 5. `get_memory_statistics(user_id)` — overview of the user's memory store.
 
 Save memories after significant analytical work so you don't repeat it next session.
-""")
+""",
+)
 
 
 # ---------------------------------------------------------------------------
 # Processing
 # ---------------------------------------------------------------------------
+
 
 @mcp.tool()
 def process_file(file_id: str) -> dict:
@@ -174,6 +179,7 @@ def process_all_pending(user_id: str) -> dict:
 # Search
 # ---------------------------------------------------------------------------
 
+
 @mcp.tool()
 def search_documents(
     query: str,
@@ -226,6 +232,7 @@ def search_documents(
 # Documents
 # ---------------------------------------------------------------------------
 
+
 @mcp.tool()
 def get_document_details(document_id: str) -> dict | None:
     """Get full details for a processed document by ID.
@@ -261,6 +268,7 @@ def get_document_chunk_list(document_id: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 # Memory
 # ---------------------------------------------------------------------------
+
 
 @mcp.tool()
 def save_analysis_memory(
@@ -369,8 +377,7 @@ def get_memory_statistics(user_id: str) -> dict:
 # Contract theory (opt-in, env-gated)
 # ---------------------------------------------------------------------------
 
-from vectorlex.contract_theory.config import contract_theory_settings as _ct_settings
-
 if _ct_settings.contract_theory_enabled:
     from vectorlex.contract_theory.mcp.tools import register_contract_theory_tools
+
     register_contract_theory_tools(mcp)

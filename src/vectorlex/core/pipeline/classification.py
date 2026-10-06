@@ -82,11 +82,13 @@ def _parse_result(
     attorneys: list[Attorney] = []
     for a in result.get("attorneys", []):
         if isinstance(a, dict) and a.get("name"):
-            attorneys.append(Attorney(
-                name=a["name"],
-                bar_number=a.get("bar_number"),
-                representing=a.get("representing"),
-            ))
+            attorneys.append(
+                Attorney(
+                    name=a["name"],
+                    bar_number=a.get("bar_number"),
+                    representing=a.get("representing"),
+                )
+            )
 
     return DocumentMetadata(
         source_filename=filename,

@@ -43,7 +43,9 @@ def get_profile_route(document_id: str) -> dict:
     """Get the persisted ContractProfile for a document. 404 if not yet analyzed."""
     profile = get_profile(document_id)
     if not profile:
-        raise HTTPException(status_code=404, detail="Profile not found; has analyze_contract been run?")
+        raise HTTPException(
+            status_code=404, detail="Profile not found; has analyze_contract been run?"
+        )
     validation = get_latest_profile_validation(profile["id"])
     return {"profile": profile, "latest_validation": validation}
 
