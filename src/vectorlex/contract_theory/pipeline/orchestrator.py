@@ -12,7 +12,9 @@ Stages (each with an on_progress emission):
   5. attribute    per-clause attribution; insert attributions
   6. profile      aggregate scoring; upsert profile
   7. findings     theory finding extraction; insert findings
-  8. validate     compute coverage gates; insert profile_validation
+  8. executive    buyer-facing headline + working / push-back bullets;
+                  upsert executive_findings
+  9. validate     compute coverage gates; insert profile_validation
 
 Returns a summary dict on success, an error dict on failure.
 
@@ -31,11 +33,13 @@ from ...core.db.documents import get_document
 from ..config import contract_theory_settings, derive_document_intent
 from ..db.attributions import insert_attributions
 from ..db.clauses import delete_clauses_for_document, insert_clauses
+from ..db.executive import delete_executive_findings_for_document, upsert_executive_findings
 from ..db.findings import delete_findings_for_document, insert_theory_findings
 from ..db.parties import delete_parties_for_document, insert_parties
 from ..db.profiles import insert_profile_validation, upsert_profile
 from ..validation.checks import build_contract_validation_report
 from .attribution import attribute_clauses
+from .executive import extract_executive_findings
 from .parties import resolve_parties
 from .scoring import compute_contract_profile
 from .segmentation import segment_contract
@@ -59,6 +63,7 @@ def analyze_contract(
         "party_count": int,
         "attribution_count": int,
         "finding_count": int,
+        "executive_headline_source": "generated" | "fallback" | None,
         "validation_passed": bool,
         "status": "succeeded",
         "duration_seconds": float,
@@ -100,6 +105,9 @@ def analyze_contract(
 
     # --- 2. reset (idempotency) ---
     _emit("reset", {"document_id": document_id})
+    # Executive findings cite clause ids, and clauses are re-created with new
+    # ids below, so a stale row must not survive a re-run.
+    delete_executive_findings_for_document(document_id)
     deleted_findings = delete_findings_for_document(document_id)
     deleted_parties = delete_parties_for_document(document_id)
     deleted_clauses = delete_clauses_for_document(document_id)
@@ -237,7 +245,36 @@ def analyze_contract(
         },
     )
 
-    # --- 8. validate ---
+    # --- 8. executive ---
+    _emit("executive", {"document_id": document_id})
+    t = time.monotonic()
+    try:
+        executive = extract_executive_findings(
+            document_id=document_id,
+            profile=profile,
+            clauses=clauses,
+            parties=parties,
+            attributions=attributions,
+            findings=findings,
+            document_intent=document_intent,
+        )
+        if executive:
+            upsert_executive_findings(user_id, executive)
+    except Exception:
+        logger.exception("executive findings failed; continuing without them")
+        executive = None
+
+    _emit(
+        "executive_done",
+        {
+            "headline_source": executive.headline_source if executive else None,
+            "working": len(executive.working) if executive else 0,
+            "push_back": len(executive.push_back) if executive else 0,
+            "duration": round(time.monotonic() - t, 2),
+        },
+    )
+
+    # --- 9. validate ---
     _emit("validate", {"document_id": document_id})
     val_report = build_contract_validation_report(
         clauses=clauses,
@@ -267,6 +304,7 @@ def analyze_contract(
         "party_count": len(parties),
         "attribution_count": len(attributions),
         "finding_count": len(findings),
+        "executive_headline_source": executive.headline_source if executive else None,
         "validation_passed": val_report.passed,
         "status": "succeeded",
         "duration_seconds": round(time.monotonic() - t_start, 2),

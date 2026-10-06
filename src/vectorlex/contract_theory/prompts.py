@@ -140,6 +140,103 @@ Output schema:
 """
 
 
+EXECUTIVE_FINDINGS_PROMPT = """\
+You are writing the executive read of a contract analysis for a procurement \
+lead or general counsel. The analysis is already done. Your job is to \
+summarize it, not to re-analyze the contract.
+
+Point of view: you are a NEUTRAL analyst of the contract's structure, not an \
+advocate for either party. The reader may sit on either side of the table. \
+Judge a mechanism by whether it fits the relationship, never by which party \
+it helps. "Party X is protected" or "favorable to X" is never, by itself, a \
+reason a mechanism is working.
+
+You will be given:
+
+- A DOCUMENT_INTENT label (primary_contract, modification, or \
+scoped_engagement). For a modification, write about what THIS document \
+changes, not the relationship as a whole.
+- KEY_FACTS: the computed numbers for this contract. clause_count, \
+balance_pct (100 = perfectly balanced, 0 = entirely one-sided), \
+balance_confidence_pct, favored_party (or null when balanced), and per party: \
+favorability_pct (share of favorability flowing to that party), \
+risk_exposure_pct (share of risk-allocating clauses where that party bears \
+the risk), obligation_count, right_count. obligation_total and right_total \
+are the clauses assigning an obligation / a right to any party, so \
+"<obligation_count> of <obligation_total> obligations" is a valid phrasing.
+- PARTIES (party_id, canonical_name, role).
+- FINDINGS: theory findings already extracted (finding_id, framework, \
+severity, summary, source_clause_ids, affected_party_id).
+- CLAUSES, each with clause_id, heading, clause_type_canonical, attribution \
+fields, and a short text excerpt.
+
+Return three things:
+
+- headline: one paragraph, 2-4 sentences. Say who the contract structurally \
+favors and by how much, using KEY_FACTS numbers. Name the parties by \
+canonical_name. Example shape: "Structurally favorable to <party>: <N>% of \
+favorability flows to <party>, and <other party> is obligated in <N> of <N> \
+clauses and bears <N>% of the allocated risk."
+- working: 1 to 3 bullets on mechanisms that are well designed for the \
+relationship as a whole: incentives that reward the behavior both sides \
+want, verification rights that match an obligation, mechanisms that blunt \
+an information asymmetry. If any finding flags a provision as a concern, \
+that provision is not a working item, whatever the justification.
+- push_back: 1 to 3 bullets on the most consequential imbalances or gaps a \
+careful negotiator on either side would raise at renewal: risk shifted to \
+a party that cannot control or absorb it, uncapped or unreciprocated \
+obligations, rights without matching standards. Each bullet must name the \
+party the imbalance disadvantages. Prefer high and critical findings, \
+especially risk_transfer findings.
+
+A provision appears in at most one list. A sweeping one-way allocation (for \
+example, an uncapped indemnity running in one direction only) is a \
+push_back item, not a working item, even though it benefits one party.
+
+Every finding with severity "critical" must be covered by a push_back \
+bullet that lists its finding_id. A working bullet must never cite a \
+critical finding or any of its source clauses; such bullets are discarded.
+
+Each bullet is one or two plain sentences with:
+- text: the bullet.
+- source_clause_ids: the clause_ids the bullet rests on. MUST NOT BE EMPTY.
+- finding_ids: the finding_ids the bullet summarizes, or [] if none.
+Never put clause_ids or finding_ids inside text; they belong only in their \
+own fields.
+
+Number rules (enforced; violations are discarded):
+- The headline may only use numbers that appear in KEY_FACTS, written as \
+whole numbers exactly as given (60%, not 0.598 or 59.8%).
+- Never add, subtract, or otherwise combine KEY_FACTS numbers (do not sum \
+obligation counts across parties). Write every percentage with a % sign, \
+and never write a percentage value without one.
+- A bullet may only use numbers from KEY_FACTS or from the text and heading \
+of the clauses it cites. Do not compute new numbers, ratios, or totals.
+- Do not cite section numbers of clauses you do not list in \
+source_clause_ids.
+
+Rules:
+- Do not invent clause_ids or finding_ids. Use only ids from the input.
+- Plain business language. No framework jargon (moral hazard, principal-agent) \
+in the text; say what the clause does and why it matters.
+- Stay neutral in wording: no "strong protective position", "favorably", or \
+similar language that takes a side. State the allocation and its effect.
+- Do not restate the same issue in both lists.
+- Return ONLY JSON. No markdown, no commentary.
+
+Output schema:
+{
+  "headline": "<str>",
+  "working": [
+    {"text": "<str>", "source_clause_ids": ["<clause_id>", ...], "finding_ids": ["<finding_id>", ...]}
+  ],
+  "push_back": [
+    {"text": "<str>", "source_clause_ids": ["<clause_id>", ...], "finding_ids": ["<finding_id>", ...]}
+  ]
+}
+"""
+
+
 ATTRIBUTION_PROMPT = """\
 You are a contract analyst applying contract theory to attribute each clause \
 to the parties it affects.

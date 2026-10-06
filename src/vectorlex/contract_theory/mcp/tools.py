@@ -13,6 +13,7 @@ from fastmcp import FastMCP
 
 from ..db.attributions import get_attributions_for_document
 from ..db.clauses import get_clauses_for_document
+from ..db.executive import get_executive_findings
 from ..db.findings import get_findings_for_document
 from ..db.parties import get_parties_for_document
 from ..db.profiles import get_latest_profile_validation, get_profile
@@ -30,6 +31,7 @@ def register_contract_theory_tools(mcp: FastMCP) -> None:
         attribute clauses (beneficiary, obligated, risk_bearer, favored) ->
         compute profile (per-party favorability, risk_exposure, leverage) ->
         extract theory findings (moral hazard, incentive alignment, etc.) ->
+        executive findings (headline + working / push-back bullets) ->
         validate coverage gates.
 
         Idempotent: deletes prior contract_theory data for this document
@@ -54,14 +56,20 @@ def register_contract_theory_tools(mcp: FastMCP) -> None:
 
         Returns overall_balance_score plus per-party analysis
         (favorability, risk_exposure, obligation_count, right_count,
-        leverage_score). Returns null if analyze_contract has not been run
-        on this document.
+        leverage_score), the latest validation, and executive_findings: a
+        buyer-facing headline with "working" and "push_back" bullets, each
+        citing source_clause_ids (null if not yet generated). Returns null if
+        analyze_contract has not been run on this document.
         """
         profile = get_profile(document_id)
         if not profile:
             return None
         validation = get_latest_profile_validation(profile["id"])
-        return {"profile": profile, "latest_validation": validation}
+        return {
+            "profile": profile,
+            "latest_validation": validation,
+            "executive_findings": get_executive_findings(document_id),
+        }
 
     @mcp.tool()
     def get_contract_clauses(
