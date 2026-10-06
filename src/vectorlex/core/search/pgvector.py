@@ -86,25 +86,27 @@ def search(
 
     results = []
     for row in rows:
-        results.append({
-            "chunk_id": str(row[0]),
-            "document_id": str(row[1]),
-            "chunk_index": row[2],
-            "text": row[3],
-            "score": float(row[4]),
-            "source_filename": row[5],
-            "document_type": row[6],
-            "filing_party": row[7],
-            "filing_date": row[8].isoformat() if row[8] else None,
-            "case_number": row[9],
-            "section_type": row[10],
-            "section_heading": row[11],
-            "page_start": row[12],
-            "page_end": row[13],
-            "speakers": row[14],
-            "topic": row[15],
-            "key_concepts": row[16],
-            "relevance": row[17],
-        })
+        results.append(
+            {
+                "chunk_id": str(row[0]),
+                "document_id": str(row[1]),
+                "chunk_index": row[2],
+                "text": row[3],
+                "score": float(row[4]),
+                "source_filename": row[5],
+                "document_type": row[6],
+                "filing_party": row[7],
+                "filing_date": row[8].isoformat() if row[8] else None,
+                "case_number": row[9],
+                "section_type": row[10],
+                "section_heading": row[11],
+                "page_start": row[12],
+                "page_end": row[13],
+                "speakers": row[14],
+                "topic": row[15],
+                "key_concepts": row[16],
+                "relevance": row[17],
+            }
+        )
 
     return results

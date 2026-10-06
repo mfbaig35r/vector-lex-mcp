@@ -5,14 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from vectorlex.core.config import settings
-from vectorlex.core.db.chunks import delete_chunks_for_document, get_chunks_for_document
+from vectorlex.core.db.chunks import delete_chunks_for_document
 from vectorlex.core.db.documents import (
     delete_document,
     get_aggregate_stats,
@@ -38,6 +37,7 @@ router = APIRouter(prefix="/console", tags=["console"])
 # ---------------------------------------------------------------------------
 # Files
 # ---------------------------------------------------------------------------
+
 
 @router.get("/files")
 async def console_list_files(user_id: str = Query(...)):
@@ -82,6 +82,7 @@ async def console_file_document(file_id: str):
 # Pipeline SSE streaming
 # ---------------------------------------------------------------------------
 
+
 @router.post("/process/{file_id}/stream")
 async def console_process_stream(file_id: str):
     """Run the pipeline for a file with SSE progress streaming."""
@@ -93,9 +94,7 @@ async def console_process_stream(file_id: str):
 
     async def run_in_thread():
         try:
-            result = await loop.run_in_executor(
-                None, run_pipeline, file_id, on_progress
-            )
+            result = await loop.run_in_executor(None, run_pipeline, file_id, on_progress)
             loop.call_soon_threadsafe(
                 queue.put_nowait,
                 {"stage": "complete", "result": result},
@@ -141,6 +140,7 @@ async def console_process_stream(file_id: str):
 # Documents
 # ---------------------------------------------------------------------------
 
+
 @router.get("/documents/{doc_id}/validation")
 async def console_document_validation(doc_id: str):
     """Get validation record for a document."""
@@ -177,6 +177,7 @@ async def console_delete_document(doc_id: str):
 # Similarities
 # ---------------------------------------------------------------------------
 
+
 @router.post("/similarities/recompute")
 async def console_recompute_similarities(user_id: str = Query(...)):
     """Recompute document similarities for a user."""
@@ -188,6 +189,7 @@ async def console_recompute_similarities(user_id: str = Query(...)):
 # ---------------------------------------------------------------------------
 # Stats & Config
 # ---------------------------------------------------------------------------
+
 
 @router.get("/stats")
 async def console_stats(user_id: str = Query(...)):

@@ -121,18 +121,20 @@ def recall_memories(
         else:
             preview = str(content)[:200]
 
-        results.append({
-            "memory_id": str(row[0]),
-            "memory_type": row[1],
-            "title": row[2],
-            "created_at": row[3].isoformat() if row[3] else None,
-            "tags": row[4] or [],
-            "document_count": len(row[5]) if row[5] else 0,
-            "pinned": row[6],
-            "parent_id": str(row[7]) if row[7] else None,
-            "superseded_by": str(row[8]) if row[8] else None,
-            "preview": preview,
-        })
+        results.append(
+            {
+                "memory_id": str(row[0]),
+                "memory_type": row[1],
+                "title": row[2],
+                "created_at": row[3].isoformat() if row[3] else None,
+                "tags": row[4] or [],
+                "document_count": len(row[5]) if row[5] else 0,
+                "pinned": row[6],
+                "parent_id": str(row[7]) if row[7] else None,
+                "superseded_by": str(row[8]) if row[8] else None,
+                "preview": preview,
+            }
+        )
     return results
 
 

@@ -30,7 +30,6 @@ import boto3
 from vectorlex.contract_theory.pipeline.orchestrator import analyze_contract
 from vectorlex.core.config import settings
 from vectorlex.core.db.connection import db_cursor
-from vectorlex.core.db.documents import get_document_by_file_id
 from vectorlex.core.pipeline.orchestrator import run_pipeline
 
 logging.basicConfig(
@@ -62,7 +61,9 @@ def main() -> int:
     size_bytes = pdf_path.stat().st_size
     mime_type = mimetypes.guess_type(pdf_path.name)[0] or "application/pdf"
 
-    logger.info(f"uploading {pdf_path.name} ({size_bytes} bytes) -> s3://{settings.s3_bucket}/{storage_key}")
+    logger.info(
+        f"uploading {pdf_path.name} ({size_bytes} bytes) -> s3://{settings.s3_bucket}/{storage_key}"
+    )
     s3 = boto3.client(
         "s3",
         endpoint_url=settings.s3_endpoint,
@@ -110,7 +111,9 @@ def main() -> int:
     logger.info(f"inserted files row: file_id={file_id}")
 
     # --- 3. core ingestion ---
-    logger.info("running core ingestion pipeline (extract -> classify -> structure -> chunk -> embed)")
+    logger.info(
+        "running core ingestion pipeline (extract -> classify -> structure -> chunk -> embed)"
+    )
 
     def on_progress(stage, data):
         kvs = " ".join(f"{k}={v}" for k, v in data.items() if k != "filename")

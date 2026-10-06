@@ -31,14 +31,14 @@ def try_fix_truncated_json(raw: str) -> str:
     opens = 0
     open_sq = 0
     for ch in raw:
-        if ch == '{':
+        if ch == "{":
             opens += 1
-        elif ch == '}':
+        elif ch == "}":
             opens -= 1
-        elif ch == '[':
+        elif ch == "[":
             open_sq += 1
-        elif ch == ']':
+        elif ch == "]":
             open_sq -= 1
 
-    raw += ']' * open_sq + '}' * opens
+    raw += "]" * open_sq + "}" * opens
     return raw

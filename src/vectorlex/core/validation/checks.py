@@ -40,9 +40,7 @@ def validate_structuring(
 
     warnings: list[str] = []
     if coverage < threshold:
-        warnings.append(
-            f"Structuring coverage {coverage:.1%} is below threshold {threshold:.1%}"
-        )
+        warnings.append(f"Structuring coverage {coverage:.1%} is below threshold {threshold:.1%}")
 
     return ValidationReport(
         structuring_coverage=coverage,
@@ -67,9 +65,7 @@ def validate_chunking(
 
     warnings: list[str] = []
     if coverage < threshold:
-        warnings.append(
-            f"Chunking coverage {coverage:.1%} is below threshold {threshold:.1%}"
-        )
+        warnings.append(f"Chunking coverage {coverage:.1%} is below threshold {threshold:.1%}")
 
     # Check for empty chunks
     empty_indices = [c.chunk_index for c in chunked.chunks if not c.text.strip()]
@@ -94,9 +90,7 @@ def validate_end_to_end(
 
     warnings: list[str] = []
     if coverage < threshold:
-        warnings.append(
-            f"End-to-end coverage {coverage:.1%} is below threshold {threshold:.1%}"
-        )
+        warnings.append(f"End-to-end coverage {coverage:.1%} is below threshold {threshold:.1%}")
 
     return ValidationReport(
         end_to_end_coverage=coverage,

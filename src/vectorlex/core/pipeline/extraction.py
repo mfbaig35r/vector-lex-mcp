@@ -35,8 +35,7 @@ def extract_pdf(pdf_path: str | Path) -> ExtractionResult:
 
     if len(empty_pages) > len(pages) * 0.5 and len(pages) > 1:
         logger.info(
-            f"{pdf_path.name}: {len(empty_pages)}/{len(pages)} pages empty, "
-            f"running vision OCR"
+            f"{pdf_path.name}: {len(empty_pages)}/{len(pages)} pages empty, running vision OCR"
         )
         pages = _ocr_empty_pages(pdf_path, pages)
 
@@ -55,10 +54,7 @@ def _ocr_empty_pages(pdf_path: Path, pages: list[PageText]) -> list[PageText]:
     """Run vision OCR on pages that pdfplumber couldn't extract text from."""
     from ..llm.ocr import ocr_pdf_pages
 
-    empty_page_nums = [
-        p.page_number for p in pages
-        if len(p.text.strip()) < _EMPTY_PAGE_THRESHOLD
-    ]
+    empty_page_nums = [p.page_number for p in pages if len(p.text.strip()) < _EMPTY_PAGE_THRESHOLD]
 
     if not empty_page_nums:
         return pages
@@ -68,10 +64,12 @@ def _ocr_empty_pages(pdf_path: Path, pages: list[PageText]) -> list[PageText]:
     updated: list[PageText] = []
     for page in pages:
         if page.page_number in ocr_results:
-            updated.append(PageText(
-                page_number=page.page_number,
-                text=ocr_results[page.page_number],
-            ))
+            updated.append(
+                PageText(
+                    page_number=page.page_number,
+                    text=ocr_results[page.page_number],
+                )
+            )
         else:
             updated.append(page)
 
@@ -84,9 +82,7 @@ def _detect_transcript(full_text: str, pages: list[PageText]) -> bool:
     """Detect if a document is a transcript based on line-numbered Q&A format."""
     line_number_pattern = re.compile(r"^\d{1,2}\s+\S", re.MULTILINE)
     qa_pattern = re.compile(r"^\d{1,2}\s+(Q\s|A\s|Q\.|A\.)", re.MULTILINE)
-    speaker_pattern = re.compile(
-        r"^\d{1,2}\s+(THE COURT|MR\.|MS\.|MRS\.)", re.MULTILINE
-    )
+    speaker_pattern = re.compile(r"^\d{1,2}\s+(THE COURT|MR\.|MS\.|MRS\.)", re.MULTILINE)
 
     mid = len(pages) // 2
     sample_pages = pages[1:5] + pages[mid : mid + 3]
@@ -97,8 +93,7 @@ def _detect_transcript(full_text: str, pages: list[PageText]) -> bool:
     speaker_matches = len(speaker_pattern.findall(sample_text))
 
     filename_hint = any(
-        kw in (pages[0].text if pages else "").upper()
-        for kw in ["TRANSCRIPT", "DEPOSITION"]
+        kw in (pages[0].text if pages else "").upper() for kw in ["TRANSCRIPT", "DEPOSITION"]
     )
 
     return (line_matches > 20 and (qa_matches > 2 or speaker_matches > 5)) or filename_hint

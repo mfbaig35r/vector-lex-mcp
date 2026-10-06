@@ -10,7 +10,7 @@ The entire system is a **shared core library** with two thin adapters bolted on 
 ┌─────────────────┐   ┌─────────────────┐
 │    FastAPI      │   │    FastMCP      │
 │  HTTP adapter   │   │  MCP adapter    │
-│  (7 routes)     │   │  (9 tools)      │
+│  (19 routes)    │   │  (13 tools)     │
 └────────┬────────┘   └────────┬────────┘
          │                     │
          │   same function     │
@@ -27,7 +27,9 @@ The entire system is a **shared core library** with two thin adapters bolted on 
            pgvector · S3
 ```
 
-The FastAPI adapter is 7 files, ~150 lines total. The MCP adapter is 2 files, ~200 lines. Everything interesting lives in `core/`.
+Everything interesting lives in `core/`. The adapters register routes and tools over core functions and do nothing else.
+
+A second package, `contract_theory/`, sits beside `core/` and is mounted into both adapters only when `CONTRACT_THEORY_ENABLED=true`. With it on, the adapters gain 6 routes and 6 tools. See [Contract Theory](#contract-theory) below.
 
 This means:
 - **The Next.js frontend** hits the FastAPI server to trigger processing and run searches.
@@ -116,7 +118,7 @@ The `user_id` column is denormalized onto `document_chunks` specifically so the 
 
 ## The Database
 
-Six tables. No ORM. Raw SQL with psycopg3 and parameterized queries.
+Six tables in `public`, plus a separate `contract_theory` schema (below). No ORM. Raw SQL with psycopg3 and parameterized queries.
 
 ```
 ┌───────────────────────────────────────────────────┐
@@ -139,8 +141,51 @@ Six tables. No ORM. Raw SQL with psycopg3 and parameterized queries.
 - **`document_validations`** — coverage scores at each pipeline stage
 - **`memories`** — saved analytical work (timelines, comparisons, summaries) that persists across sessions
 - **`search_log`** — every search query, filters, and top results for analytics
+- **`document_similarities`** — precomputed IDF-weighted Jaccard similarity between a user's documents (migration 002), recomputed after each document is processed
 
 The `files` and `file_processing_runs` tables already exist from the Next.js file upload package. The orchestrator reads from `files` to get the S3 storage key, and writes to `file_processing_runs` so the admin dashboard shows processing status in real time. No new infrastructure — just new tables alongside existing ones.
+
+---
+
+## Contract Theory
+
+`contract_theory/` treats a commercial contract as an economic system: who carries which risk, who holds which authority, and whether the incentives line up. Every score traces back to a verbatim span of the contract.
+
+It reads processed documents from `core` and never the other way around. `core` has no import of `contract_theory`, so the feature can be removed without touching the base pipeline.
+
+### Pipeline
+
+`analyze_contract(document_id)` runs on a document `core` has already processed:
+
+```
+   1. STRUCTURE     contract-aware LLM pass returns short start markers,
+                    located in full_text to get exact char offsets
+   2. SEGMENT       walk the tree into Clause records; batched LLM call
+                    classifies each into a 30-bucket canonical type set
+   3. PARTIES       resolve canonical party names plus every surface form
+   4. ATTRIBUTE     per clause: favored party, obligated party, risk bearer,
+                    favorability delta; risk transfers + incentive mechanisms
+   5. SCORE         per-party rollup and overall balance, Bayesian-smoothed,
+                    with a confidence on the balance read
+   6. THEORY        findings across 5 frameworks (incentive alignment, moral
+                    hazard, adverse selection, principal-agent, risk transfer);
+                    a finding without sourced clauses is dropped
+   7. VALIDATE      attribution coverage, party normalization, scoring evidence
+```
+
+Each stage persists before the next one runs. A theory-stage failure leaves the profile and attributions in place and records the run without findings.
+
+### Storage
+
+Nine tables in the `contract_theory` schema: `parties`, `clauses`, `attributions`, `risk_transfers`, `incentive_mechanisms`, `theory_findings`, `profiles`, `comparisons`, `profile_validations` (migrations 003 and 004). The only foreign keys into `public` are `document_id` references, so `DROP SCHEMA contract_theory CASCADE` removes the feature's data entirely.
+
+### Configuration
+
+`ContractTheorySettings` in `contract_theory/config.py` reads from env: the `CONTRACT_THEORY_ENABLED` switch (default off), the validation thresholds, and the scoring smoothing parameters. The canonical clause types and the document-intent map live in the same file.
+
+### Planned
+
+`docs/contract-theory-v1.2.md` covers parent-contract linkage for amendments, a check on clause types that should never come back neutral, one theory call per framework, and generated executive findings.
 
 ---
 
@@ -191,13 +236,26 @@ src/vectorlex/
 │   ├── pipeline/                  #   Extract → classify → structure → chunk → orchestrate
 │   ├── search/                    #   pgvector cosine similarity
 │   └── rag/                       #   Context builder, sessions, SSE streaming
-├── api/                           # Thin FastAPI adapter (~150 lines)
+├── contract_theory/               # Opt-in contract analysis. Imports core, never imported by it.
+│   ├── config.py                  #   Settings, canonical clause types, intent map
+│   ├── prompts.py                 #   All contract-theory LLM prompts
+│   ├── models/                    #   Clauses, parties, attribution, scoring, theory, validation
+│   ├── pipeline/                  #   structure → segment → parties → attribute → score → theory
+│   ├── validation/                #   Contract validation report
+│   ├── db/                        #   CRUD over the contract_theory schema
+│   ├── api/                       #   6 FastAPI routes under /contracts
+│   └── mcp/                       #   6 MCP tools, registered when enabled
+├── api/                           # Thin FastAPI adapter
 │   ├── app.py                     #   FastAPI instance + route registration
 │   ├── deps.py                    #   Auth dependency (bearer token)
-│   └── routes/                    #   health, process, documents, search, rag
-└── mcp/                           # Thin FastMCP adapter (~200 lines)
-    ├── server.py                  #   9 tool registrations over core functions
+│   └── routes/                    #   health, process, documents, search, rag, console
+└── mcp/                           # Thin FastMCP adapter
+    ├── server.py                  #   13 tool registrations over core functions
     └── __main__.py                #   python -m vectorlex.mcp
+
+migrations/                        # 001 core schema, 002 similarities, 003-004 contract_theory
+scripts/                           # ingest_contract, export_contract_analysis, test_segmentation
+tests/                             # contract_theory scoring tests (CI: ruff check, ruff format, pytest)
 ```
 
-33 Python source files. Two adapters that are barely more than import statements and function calls. A core library that doesn't know or care how it's being called. That's the whole thing.
+Two adapters that are barely more than import statements and function calls. A core library that doesn't know or care how it's being called. An analysis layer on top that can be switched off or dropped without touching either.

@@ -28,7 +28,6 @@ contract_theory.pipeline.segmentation._walk_sections.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 
@@ -352,9 +351,7 @@ def _infer_hierarchy(flat_sections: list[dict]) -> list[dict]:
     if n == 0:
         return []
 
-    kinds: list[tuple[str, object]] = [
-        _classify_heading(s.get("heading")) for s in flat_sections
-    ]
+    kinds: list[tuple[str, object]] = [_classify_heading(s.get("heading")) for s in flat_sections]
     parent_of: list[int | None] = [None] * n
     container_stack: list[int] = []
     last_non_lettered: int | None = None

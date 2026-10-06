@@ -52,13 +52,16 @@ async def stream_rag(
         )
 
         if not chunks:
-            yield _sse("token", {
-                "type": "token",
-                "content": "I wasn't able to find anything in the case documents "
-                           "that matches that question. It might help to rephrase "
-                           "it, or I can look more broadly if you'd like to try "
-                           "a different angle.",
-            })
+            yield _sse(
+                "token",
+                {
+                    "type": "token",
+                    "content": "I wasn't able to find anything in the case documents "
+                    "that matches that question. It might help to rephrase "
+                    "it, or I can look more broadly if you'd like to try "
+                    "a different angle.",
+                },
+            )
             yield _sse("done", {"type": "done"})
             return
 

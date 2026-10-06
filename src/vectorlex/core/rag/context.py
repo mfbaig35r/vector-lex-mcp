@@ -46,17 +46,19 @@ def build_sources(chunks: list[dict]) -> list[dict]:
     """Build compact source list for the SSE sources event."""
     sources = []
     for i, chunk in enumerate(chunks, 1):
-        sources.append({
-            "index": i,
-            "source_filename": chunk.get("source_filename", ""),
-            "document_type": chunk.get("document_type", ""),
-            "filing_party": chunk.get("filing_party", ""),
-            "filing_date": chunk.get("filing_date"),
-            "topic": chunk.get("topic"),
-            "relevance": chunk.get("relevance"),
-            "section_heading": chunk.get("section_heading"),
-            "page_start": chunk.get("page_start"),
-            "page_end": chunk.get("page_end"),
-            "text_preview": chunk["text"][:200],
-        })
+        sources.append(
+            {
+                "index": i,
+                "source_filename": chunk.get("source_filename", ""),
+                "document_type": chunk.get("document_type", ""),
+                "filing_party": chunk.get("filing_party", ""),
+                "filing_date": chunk.get("filing_date"),
+                "topic": chunk.get("topic"),
+                "relevance": chunk.get("relevance"),
+                "section_heading": chunk.get("section_heading"),
+                "page_start": chunk.get("page_start"),
+                "page_end": chunk.get("page_end"),
+                "text_preview": chunk["text"][:200],
+            }
+        )
     return sources

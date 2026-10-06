@@ -49,5 +49,5 @@ def trim_history(messages: list[dict]) -> list[dict]:
     pairs: list[dict] = [m for m in messages if m["role"] in ("user", "assistant")]
     if len(pairs) <= MAX_HISTORY_PAIRS * 2:
         return messages
-    kept = pairs[-(MAX_HISTORY_PAIRS * 2):]
+    kept = pairs[-(MAX_HISTORY_PAIRS * 2) :]
     return kept

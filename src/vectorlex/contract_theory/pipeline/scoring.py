@@ -68,9 +68,7 @@ def compute_contract_profile(
 ) -> ContractProfile:
     """Aggregate attributions into a ContractProfile."""
     n_parties = sum(1 for p in parties if p.id)
-    total_delta = sum(
-        a.favorability_delta for a in attributions if a.favored_party_id
-    )
+    total_delta = sum(a.favorability_delta for a in attributions if a.favored_party_id)
 
     smoothing_c = contract_theory_settings.balance_smoothing_strength
     confidence_scale = contract_theory_settings.balance_confidence_scale
@@ -123,9 +121,7 @@ def _compute_party_analysis(
 ) -> PartyAnalysis:
     pid = party.id
 
-    party_delta = sum(
-        a.favorability_delta for a in attributions if a.favored_party_id == pid
-    )
+    party_delta = sum(a.favorability_delta for a in attributions if a.favored_party_id == pid)
 
     # Bayesian-smoothed favorability with a balanced prior of strength c per party.
     # Pulls toward 1/N when the sample is small.

@@ -10,7 +10,6 @@ from pathlib import Path
 from pdf2image import convert_from_path
 from PIL import Image
 
-from ..config import settings
 from .client import get_client
 
 logger = logging.getLogger(__name__)
@@ -33,16 +32,21 @@ def ocr_page(image: Image.Image) -> str:
     client = get_client()
     response = client.chat.completions.create(
         model="gpt-4o-mini",
-        messages=[{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": OCR_PROMPT},
-                {"type": "image_url", "image_url": {
-                    "url": f"data:image/png;base64,{b64}",
-                    "detail": "high",
-                }},
-            ],
-        }],
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": OCR_PROMPT},
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:image/png;base64,{b64}",
+                            "detail": "high",
+                        },
+                    },
+                ],
+            }
+        ],
         max_tokens=4096,
         temperature=0,
     )

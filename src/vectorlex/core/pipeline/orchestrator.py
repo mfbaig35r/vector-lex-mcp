@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import time
@@ -87,10 +86,13 @@ def run_pipeline(
         extraction = extract_pdf(pdf_path)
         validate_extraction(extraction)
         logger.info(f"Extracted {extraction.page_count} pages from {filename}")
-        _emit("extraction_done", {
-            "pages": extraction.page_count,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "extraction_done",
+            {
+                "pages": extraction.page_count,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 2: Classification ---
         _emit("classification", {"filename": filename})
@@ -104,11 +106,14 @@ def run_pipeline(
         if extraction.is_transcript:
             metadata.is_transcript = True
         logger.info(f"Classified {filename} as {metadata.document_type}")
-        _emit("classification_done", {
-            "document_type": metadata.document_type,
-            "filing_party": metadata.filing_party,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "classification_done",
+            {
+                "document_type": metadata.document_type,
+                "filing_party": metadata.filing_party,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 3: Structuring ---
         _emit("structuring", {"filename": filename})
@@ -144,16 +149,17 @@ def run_pipeline(
         }
 
         # --- Stage 3b: Validate structuring ---
-        struct_report = validate_structuring(
-            doc, threshold=settings.structuring_coverage_threshold
-        )
+        struct_report = validate_structuring(doc, threshold=settings.structuring_coverage_threshold)
         for w in struct_report.warnings:
             logger.warning(w)
-        _emit("structuring_done", {
-            "sections": len(sections),
-            "coverage": struct_report.structuring_coverage,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "structuring_done",
+            {
+                "sections": len(sections),
+                "coverage": struct_report.structuring_coverage,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 4: Store document ---
         _emit("store_document", {"filename": filename})
@@ -169,10 +175,13 @@ def run_pipeline(
             structured_content=structured_content,
         )
         logger.info(f"Stored document {document_id}")
-        _emit("store_document_done", {
-            "document_id": document_id,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "store_document_done",
+            {
+                "document_id": document_id,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 5: Chunking ---
         _emit("chunking", {"document_id": document_id})
@@ -190,12 +199,15 @@ def run_pipeline(
         e2e_report = validate_end_to_end(extraction.full_text, chunked, threshold=0.93)
         for w in e2e_report.warnings:
             logger.warning(w)
-        _emit("chunking_done", {
-            "chunks": chunked.chunk_count,
-            "coverage": chunk_report.chunking_coverage,
-            "e2e_coverage": e2e_report.end_to_end_coverage,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "chunking_done",
+            {
+                "chunks": chunked.chunk_count,
+                "coverage": chunk_report.chunking_coverage,
+                "e2e_coverage": e2e_report.end_to_end_coverage,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 6: Embed + store chunks ---
         _emit("embedding", {"chunks": chunked.chunk_count})
@@ -211,10 +223,13 @@ def run_pipeline(
 
         insert_chunks(document_id, user_id, chunk_dicts)
         logger.info(f"Stored {len(chunk_dicts)} embedded chunks")
-        _emit("embedding_done", {
-            "embedded": len(chunk_dicts),
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "embedding_done",
+            {
+                "embedded": len(chunk_dicts),
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 7: Store validation ---
         _emit("validation", {"document_id": document_id})
@@ -237,10 +252,13 @@ def run_pipeline(
             warnings=combined_report.warnings,
             missing_segments=combined_report.missing_segments,
         )
-        _emit("validation_done", {
-            "passed": combined_report.passed,
-            "duration": round(time.monotonic() - t0, 2),
-        })
+        _emit(
+            "validation_done",
+            {
+                "passed": combined_report.passed,
+                "duration": round(time.monotonic() - t0, 2),
+            },
+        )
 
         # --- Stage 8: Recompute document similarities ---
         _emit("similarities", {"user_id": user_id})

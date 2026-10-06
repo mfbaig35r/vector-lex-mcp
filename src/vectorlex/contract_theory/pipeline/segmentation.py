@@ -179,15 +179,15 @@ def _walk_sections(
         subsections = section.get("subsections") or []
 
         if _should_skip(section):
-            out.extend(
-                _walk_sections(subsections, document_id, counter, parent_id, path)
-            )
+            out.extend(_walk_sections(subsections, document_id, counter, parent_id, path))
             continue
 
         heading = section.get("heading") or None
         content = section.get("content") or ""
         page_range = section.get("page_range") or [None, None]
-        page_start = page_range[0] if isinstance(page_range, list) and len(page_range) >= 1 else None
+        page_start = (
+            page_range[0] if isinstance(page_range, list) and len(page_range) >= 1 else None
+        )
         page_end = page_range[1] if isinstance(page_range, list) and len(page_range) >= 2 else None
 
         clause = Clause(
