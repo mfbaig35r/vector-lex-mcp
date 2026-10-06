@@ -12,7 +12,10 @@ Design:
          without one is dropped.
       2. Number gate. Every number in the headline must appear in the key
          facts; every number in a bullet must appear in the key facts or in
-         the text of a clause the bullet cites. A failing bullet is dropped.
+         the text of a clause the bullet cites. The gate is typed: "45%"
+         must match a percentage fact and a bare "45" must match a count, so
+         a derived total cannot pass by colliding with an unrelated
+         percentage. A failing bullet is dropped.
          A failing headline is replaced by a deterministic headline built
          from the key facts, and headline_source records that.
   - Single LLM call. Failure returns None; the orchestrator carries on.
@@ -44,6 +47,7 @@ _MAX_BULLETS = 3
 # described as favoring one of them rather than as balanced.
 _FAVORED_GAP = 0.05
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_TOKEN_RE = re.compile(r"(\d+(?:[.,]\d+)*)(\s*(?:%|percent\b))?")
 
 
 def extract_executive_findings(
@@ -73,21 +77,24 @@ def extract_executive_findings(
 
     clause_by_id = {c.id: c for c in clauses if c.id}
     valid_finding_ids = {f.id for f in findings if f.id}
-    fact_numbers = _numbers_in(*_fact_strings(key_facts))
+    fact_pcts, fact_counts = _fact_numbers(key_facts)
 
     headline = raw.get("headline")
     headline = headline.strip() if isinstance(headline, str) else ""
     headline_source = "generated"
-    if not headline or not _numbers_in(headline) <= fact_numbers:
+    stray = _unsourced(headline, fact_pcts, fact_counts)
+    if not headline or stray:
         logger.warning(
-            "executive headline for %s failed the number gate or was empty; using fallback",
+            "executive headline for %s failed the number gate %s or was empty; using fallback",
             document_id,
+            sorted(stray),
         )
         headline = fallback_headline(key_facts)
         headline_source = "fallback"
 
-    working = _build_bullets(raw.get("working"), clause_by_id, valid_finding_ids, fact_numbers)
-    push_back = _build_bullets(raw.get("push_back"), clause_by_id, valid_finding_ids, fact_numbers)
+    facts = (fact_pcts, fact_counts)
+    working = _build_bullets(raw.get("working"), clause_by_id, valid_finding_ids, facts)
+    push_back = _build_bullets(raw.get("push_back"), clause_by_id, valid_finding_ids, facts)
 
     logger.info(
         "executive findings for %s: headline=%s, working=%d, push_back=%d",
@@ -238,7 +245,7 @@ def _build_bullets(
     raw_bullets: object,
     clause_by_id: dict[str, Clause],
     valid_finding_ids: set[str | None],
-    fact_numbers: set[str],
+    facts: tuple[set[str], set[str]],
 ) -> list[ExecutiveBullet]:
     if not isinstance(raw_bullets, list):
         return []
@@ -259,10 +266,12 @@ def _build_bullets(
             logger.debug("dropping executive bullet with no valid source_clause_ids: %r", text)
             continue
 
-        allowed = fact_numbers | _numbers_in(
+        # Numbers quoted from a cited clause are verbatim source, so they may
+        # appear with or without a percent sign.
+        cited = _numbers_in(
             *((clause_by_id[s].heading or "") + " " + clause_by_id[s].text for s in source_ids)
         )
-        stray = _numbers_in(text) - allowed
+        stray = _unsourced(text, facts[0] | cited, facts[1] | cited)
         if stray:
             logger.warning("dropping executive bullet with unsourced numbers %s: %r", stray, text)
             continue
@@ -274,23 +283,31 @@ def _build_bullets(
     return out
 
 
-def _fact_strings(key_facts: dict) -> list[str]:
-    """Everything whose digits the read may quote: the computed numbers, plus
-    party names (a name like "3M Company" must not trip the number gate)."""
-    values: list = [
-        key_facts["clause_count"],
-        key_facts["balance_pct"],
-        key_facts["balance_confidence_pct"],
-    ]
-    for p in key_facts.get("parties") or []:
-        values += [
-            p["canonical_name"],
-            p["favorability_pct"],
-            p["risk_exposure_pct"],
-            p["obligation_count"],
-            p["right_count"],
-        ]
-    return [str(v) for v in values]
+def _fact_numbers(key_facts: dict) -> tuple[set[str], set[str]]:
+    """(percentages, counts) the read may quote. Digits in party names count
+    as plain numbers (a name like "3M Company" must not trip the gate)."""
+    parties = key_facts.get("parties") or []
+    pcts = {str(key_facts["balance_pct"]), str(key_facts["balance_confidence_pct"])}
+    counts = {str(key_facts["clause_count"])}
+    for p in parties:
+        pcts |= {str(p["favorability_pct"]), str(p["risk_exposure_pct"])}
+        counts |= {str(p["obligation_count"]), str(p["right_count"])}
+        counts |= _numbers_in(p["canonical_name"])
+    return pcts, counts
+
+
+def _unsourced(text: str, pcts: set[str], counts: set[str]) -> set[str]:
+    """Numbers in text that no allowed value supports. "N%" / "N percent"
+    must be in pcts; a bare N must be in counts."""
+    stray = set()
+    for raw, pct_suffix in _TOKEN_RE.findall(text):
+        num = raw.replace(",", "")
+        if pct_suffix:
+            if num not in pcts:
+                stray.add(f"{num}%")
+        elif num not in counts:
+            stray.add(num)
+    return stray
 
 
 def _numbers_in(*texts: str) -> set[str]:

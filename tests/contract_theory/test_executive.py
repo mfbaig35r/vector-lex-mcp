@@ -184,7 +184,7 @@ def test_fallback_headline_states_key_facts_and_passes_number_gate():
     assert "70%" in headline
     assert "21 of 43" in headline
     assert "82%" in headline
-    assert executive._numbers_in(headline) <= executive._numbers_in(*executive._fact_strings(facts))
+    assert executive._unsourced(headline, *executive._fact_numbers(facts)) == set()
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +234,41 @@ def test_headline_with_unsourced_number_falls_back(monkeypatch):
     )
     assert result.headline_source == "fallback"
     assert result.headline == fallback_headline(result.key_facts)
+
+
+def test_derived_total_colliding_with_a_percentage_falls_back(monkeypatch):
+    # Regression from the first live run (2026-10-05): the model summed two
+    # obligation counts (11 + 34) into "34 of 45 total obligations", and 45
+    # slipped through because balance_pct happened to be 45. A bare number
+    # must match a count, not a percentage.
+    profile = _profile()
+    profile.overall_balance_score = 0.45
+    profile.party_analysis[0].obligation_count = 11
+    profile.party_analysis[1].obligation_count = 34
+    headline = "Little Lady Foods, Inc. has 34 of 45 total obligations and bears 82% of the risk."
+    result, _ = _run(monkeypatch, {"headline": headline}, profile=profile)
+    assert result.key_facts["balance_pct"] == 45
+    assert result.headline_source == "fallback"
+
+
+def test_percentage_must_match_a_percentage_fact(monkeypatch):
+    # 21 is an obligation count, not a percentage.
+    result, _ = _run(monkeypatch, {"headline": "Little Lady Foods, Inc. carries 21% of the risk."})
+    assert result.headline_source == "fallback"
+
+
+def test_clause_numbers_allowed_with_or_without_percent(monkeypatch):
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "working": [
+                _bullet("The rebate is 3% of annual volume.", [REBATE]),
+                _bullet("The rebate rate of 3 percent rewards volume.", [REBATE]),
+            ],
+        },
+    )
+    assert len(result.working) == 2
 
 
 def test_empty_headline_falls_back(monkeypatch):
