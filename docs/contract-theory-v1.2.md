@@ -34,7 +34,7 @@ Three layers.
 **Stage A: persist the parent linkage.**
 
 ```sql
--- migrations/005_document_parent.sql
+-- migrations/006_document_parent.sql (005 went to executive findings)
 ALTER TABLE public.documents
     ADD COLUMN IF NOT EXISTS parent_document_id UUID
         REFERENCES public.documents(id) ON DELETE SET NULL;
@@ -148,7 +148,7 @@ def test_modification_with_parent_does_not_critique_present_types():
 
 ### Migration impact
 
-One additive migration (`005_document_parent.sql`). Backward compatible.
+One additive migration (`006_document_parent.sql`). Backward compatible.
 Existing documents have `parent_document_id = NULL` and the modification
 flow continues to work without parent context (just less precise).
 
@@ -438,6 +438,24 @@ None. Pure refactor of the theory pipeline.
 
 ## Issue 4: engine-generated executive findings
 
+**Status: implemented** (branch `feat/executive-findings`). Not yet run
+against live data; the canonical.agency viewer still uses `EXECUTIVE_READS`.
+Differences from the plan below:
+
+- Bullets are `{text, source_clause_ids, finding_ids}` objects, not bare
+  strings, so each one carries its citations.
+- A number gate sits beside the citation gate. Key facts (balance,
+  favorability, risk share, obligation counts) are computed from the profile
+  in code, not by the LLM. Headline numbers must come from the key facts;
+  bullet numbers from the key facts or the cited clauses' text. A failing
+  bullet is dropped; a failing headline is replaced by a deterministic one
+  built from the key facts, recorded as `headline_source = 'fallback'`.
+- Migration is `005_executive_findings.sql`; parent linkage (Issue 1)
+  moves to `006_document_parent.sql`.
+- Re-running `analyze_contract` deletes the prior row in the reset stage,
+  because clauses are re-created with new ids and the old bullets would
+  cite clauses that no longer exist.
+
 ### Symptom
 
 The contract-viewer page at canonical.agency/contracts/[slug] currently
@@ -474,7 +492,7 @@ same gate the theory layer enforces. A single LLM call is enough; cost
 should be under $0.30 per contract on gpt-4.1-mini.
 
 Persistence: new table `contract_theory.executive_findings`, one row per
-profile. Migration 005.
+profile. Migration 005 (as shipped).
 
 Adapter: extend `get_contract_profile` MCP/REST surface to include the
 executive findings inline so the viewer renders system output instead of
@@ -524,7 +542,7 @@ Deferred to v1.3 or later:
 
 ## Suggested commit ordering
 
-1. Migration `005_document_parent.sql` (parent linkage)
+1. Migration `006_document_parent.sql` (parent linkage)
 2. `link_parent_contract` MCP tool + FastAPI route
 3. Parent-context payload builder in orchestrator (test-first)
 4. Theory prompt update for parent_context
@@ -533,9 +551,9 @@ Deferred to v1.3 or later:
 7. `validate_asymmetry_recognition` gate
 8. Theory prompt split into base + per-framework
 9. Parallel framework execution in theory.py (test-first)
-10. Migration `005b_executive_findings.sql` (one new table)
-11. `ExecutiveFindings` model + `extract_executive_findings` pipeline stage
-12. Wire executive findings into orchestrator + `get_contract_profile`
+10. DONE: migration `005_executive_findings.sql` (one new table)
+11. DONE: `ExecutiveFindings` model + `extract_executive_findings` pipeline stage
+12. DONE: wire executive findings into orchestrator + `get_contract_profile`
 13. Re-run on Annie's Amendment + Manufacturing as smoke tests; drop the
     per-slug `EXECUTIVE_READS` map from canonical-agency viewer
 

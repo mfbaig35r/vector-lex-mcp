@@ -1,9 +1,9 @@
 #!/usr/bin/env python
 """Export a contract-theory analysis to a single denormalized JSON file.
 
-Reads profile + parties + clauses + attributions + findings + validation
-for a given document_id and writes a flat JSON document suitable for
-rendering on a static page without DB access.
+Reads profile + parties + clauses + attributions + findings + executive
+findings + validation for a given document_id and writes a flat JSON
+document suitable for rendering on a static page without DB access.
 
 Usage:
   uv run python scripts/export_contract_analysis.py \\
@@ -22,6 +22,7 @@ from pathlib import Path
 
 from vectorlex.contract_theory.db.attributions import get_attributions_for_document
 from vectorlex.contract_theory.db.clauses import get_clauses_for_document
+from vectorlex.contract_theory.db.executive import get_executive_findings
 from vectorlex.contract_theory.db.findings import get_findings_for_document
 from vectorlex.contract_theory.db.parties import get_parties_for_document
 from vectorlex.contract_theory.db.profiles import (
@@ -68,6 +69,7 @@ def main() -> int:
     clauses = get_clauses_for_document(args.document_id)
     attributions = get_attributions_for_document(args.document_id)
     findings = get_findings_for_document(args.document_id)
+    executive = get_executive_findings(args.document_id)
 
     # Denormalize so the renderer never has to do joins.
     party_by_id = {p["id"]: p for p in parties}
@@ -130,6 +132,7 @@ def main() -> int:
         "parties": parties,
         "clauses": clauses,
         "findings": findings,
+        "executive_findings": executive,
     }
 
     if args.anonymize_dates:
@@ -192,7 +195,8 @@ def _anonymize_dates(text: str | None) -> str | None:
 def _anonymize_payload_dates(payload: dict) -> None:
     """Walk the export payload and anonymize dates in every place a human will
     read text on the rendered page: clause text and headings, attribution
-    rationales, finding summaries and rationales, and the document blurb.
+    rationales, finding summaries and rationales, executive findings, and the
+    document blurb.
     """
     if payload.get("blurb"):
         payload["blurb"] = _anonymize_dates(payload["blurb"])
@@ -209,6 +213,12 @@ def _anonymize_payload_dates(payload: dict) -> None:
         f["rationale"] = _anonymize_dates(f.get("rationale"))
         for sc in f.get("source_clauses") or []:
             sc["heading"] = _anonymize_dates(sc.get("heading"))
+
+    ef = payload.get("executive_findings")
+    if ef:
+        ef["headline"] = _anonymize_dates(ef.get("headline"))
+        for b in (ef.get("working") or []) + (ef.get("push_back") or []):
+            b["text"] = _anonymize_dates(b.get("text"))
 
 
 def _clean_text(text: str) -> str:

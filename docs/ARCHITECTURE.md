@@ -155,7 +155,7 @@ It reads processed documents from `core` and never the other way around. `core` 
 
 ### Pipeline
 
-`analyze_contract(document_id)` runs on a document `core` has already processed:
+`analyze_contract(document_id)` runs on a document `core` has already processed. A reset step first deletes the document's prior contract-theory rows, so re-runs are idempotent:
 
 ```
    1. STRUCTURE     contract-aware LLM pass returns short start markers,
@@ -170,14 +170,17 @@ It reads processed documents from `core` and never the other way around. `core` 
    6. THEORY        findings across 5 frameworks (incentive alignment, moral
                     hazard, adverse selection, principal-agent, risk transfer);
                     a finding without sourced clauses is dropped
-   7. VALIDATE      attribution coverage, party normalization, scoring evidence
+   7. EXECUTIVE     buyer-facing headline + "working" / "push back" bullets;
+                    bullets must cite clauses, and every number must come from
+                    key facts computed in code or from the cited clause text
+   8. VALIDATE      attribution coverage, party normalization, scoring evidence
 ```
 
-Each stage persists before the next one runs. A theory-stage failure leaves the profile and attributions in place and records the run without findings.
+Each stage persists before the next one runs. A theory or executive failure leaves the earlier stages in place and the run still succeeds without that output.
 
 ### Storage
 
-Nine tables in the `contract_theory` schema: `parties`, `clauses`, `attributions`, `risk_transfers`, `incentive_mechanisms`, `theory_findings`, `profiles`, `comparisons`, `profile_validations` (migrations 003 and 004). The only foreign keys into `public` are `document_id` references, so `DROP SCHEMA contract_theory CASCADE` removes the feature's data entirely.
+Ten tables in the `contract_theory` schema: `parties`, `clauses`, `attributions`, `risk_transfers`, `incentive_mechanisms`, `theory_findings`, `profiles`, `executive_findings`, `comparisons`, `profile_validations` (migrations 003 to 005). The only foreign keys into `public` are `document_id` references, so `DROP SCHEMA contract_theory CASCADE` removes the feature's data entirely.
 
 ### Configuration
 
@@ -185,7 +188,7 @@ Nine tables in the `contract_theory` schema: `parties`, `clauses`, `attributions
 
 ### Planned
 
-`docs/contract-theory-v1.2.md` covers parent-contract linkage for amendments, a check on clause types that should never come back neutral, one theory call per framework, and generated executive findings.
+`docs/contract-theory-v1.2.md` covers parent-contract linkage for amendments, a check on clause types that should never come back neutral, and one theory call per framework. Its fourth item, executive findings, is the EXECUTIVE stage above.
 
 ---
 
@@ -240,7 +243,7 @@ src/vectorlex/
 │   ├── config.py                  #   Settings, canonical clause types, intent map
 │   ├── prompts.py                 #   All contract-theory LLM prompts
 │   ├── models/                    #   Clauses, parties, attribution, scoring, theory, validation
-│   ├── pipeline/                  #   structure → segment → parties → attribute → score → theory
+│   ├── pipeline/                  #   structure → segment → parties → attribute → score → theory → executive
 │   ├── validation/                #   Contract validation report
 │   ├── db/                        #   CRUD over the contract_theory schema
 │   ├── api/                       #   6 FastAPI routes under /contracts
@@ -253,9 +256,9 @@ src/vectorlex/
     ├── server.py                  #   13 tool registrations over core functions
     └── __main__.py                #   python -m vectorlex.mcp
 
-migrations/                        # 001 core schema, 002 similarities, 003-004 contract_theory
+migrations/                        # 001 core schema, 002 similarities, 003-005 contract_theory
 scripts/                           # ingest_contract, export_contract_analysis, test_segmentation
-tests/                             # contract_theory scoring tests (CI: ruff check, ruff format, pytest)
+tests/                             # contract_theory scoring + executive tests, LLM mocked (CI: ruff, pytest)
 ```
 
 Two adapters that are barely more than import statements and function calls. A core library that doesn't know or care how it's being called. An analysis layer on top that can be switched off or dropped without touching either.

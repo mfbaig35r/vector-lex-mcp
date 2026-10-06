@@ -14,6 +14,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from ...api.deps import verify_processor_secret
 from ..db.attributions import get_attributions_for_document
 from ..db.clauses import get_clauses_for_document
+from ..db.executive import get_executive_findings
 from ..db.findings import get_findings_for_document
 from ..db.parties import get_parties_for_document
 from ..db.profiles import get_latest_profile_validation, get_profile
@@ -47,7 +48,11 @@ def get_profile_route(document_id: str) -> dict:
             status_code=404, detail="Profile not found; has analyze_contract been run?"
         )
     validation = get_latest_profile_validation(profile["id"])
-    return {"profile": profile, "latest_validation": validation}
+    return {
+        "profile": profile,
+        "latest_validation": validation,
+        "executive_findings": get_executive_findings(document_id),
+    }
 
 
 @router.get("/{document_id}/clauses")

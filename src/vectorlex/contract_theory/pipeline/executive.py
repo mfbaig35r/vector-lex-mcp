@@ -1,0 +1,308 @@
+"""Executive findings extraction.
+
+Turns a completed analysis (profile, attributions, theory findings) into the
+buyer-facing read: a headline plus "working" and "push back" bullets.
+
+Design:
+  - Key facts are computed here, not by the LLM. Every number a reader sees
+    (balance, favorability, risk share, obligation counts) comes from the
+    profile, and the LLM is told to use only those.
+  - Two gates, same spirit as the theory layer's "no bare opinions" rule:
+      1. Citation gate. Every bullet must cite real clause_ids; a bullet
+         without one is dropped.
+      2. Number gate. Every number in the headline must appear in the key
+         facts; every number in a bullet must appear in the key facts or in
+         the text of a clause the bullet cites. A failing bullet is dropped.
+         A failing headline is replaced by a deterministic headline built
+         from the key facts, and headline_source records that.
+  - Single LLM call. Failure returns None; the orchestrator carries on.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import uuid
+
+from ...core.config import settings as core_settings
+from ...core.llm.client import get_client
+from ...core.llm.json_repair import safe_parse
+from ..models.attribution import ClauseAttribution
+from ..models.clauses import Clause
+from ..models.executive import ExecutiveBullet, ExecutiveFindings
+from ..models.parties import Party
+from ..models.scoring import ContractProfile
+from ..models.theory import TheoryFinding
+from ..prompts import EXECUTIVE_FINDINGS_PROMPT
+from .theory import _clause_payload
+
+logger = logging.getLogger(__name__)
+
+_MAX_BULLETS = 3
+# Minimum favorability gap between the top two parties before the contract is
+# described as favoring one of them rather than as balanced.
+_FAVORED_GAP = 0.05
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+
+
+def extract_executive_findings(
+    document_id: str,
+    profile: ContractProfile,
+    clauses: list[Clause],
+    parties: list[Party],
+    attributions: list[ClauseAttribution],
+    findings: list[TheoryFinding],
+    document_intent: str = "primary_contract",
+) -> ExecutiveFindings | None:
+    """Single LLM call. Returns None when there is nothing to summarize or the
+    call fails. Otherwise returns an ExecutiveFindings whose bullets all cite
+    real clauses and whose numbers all trace to key facts or cited clauses.
+    """
+    if not clauses or not attributions:
+        return None
+
+    key_facts = build_key_facts(profile, clauses, parties)
+    payload = _build_payload(key_facts, clauses, parties, attributions, findings, document_intent)
+
+    try:
+        raw = _call_llm(payload)
+    except Exception as exc:
+        logger.warning("Executive findings extraction failed: %s", exc)
+        return None
+
+    clause_by_id = {c.id: c for c in clauses if c.id}
+    valid_finding_ids = {f.id for f in findings if f.id}
+    fact_numbers = _numbers_in(*_fact_strings(key_facts))
+
+    headline = raw.get("headline")
+    headline = headline.strip() if isinstance(headline, str) else ""
+    headline_source = "generated"
+    if not headline or not _numbers_in(headline) <= fact_numbers:
+        logger.warning(
+            "executive headline for %s failed the number gate or was empty; using fallback",
+            document_id,
+        )
+        headline = fallback_headline(key_facts)
+        headline_source = "fallback"
+
+    working = _build_bullets(raw.get("working"), clause_by_id, valid_finding_ids, fact_numbers)
+    push_back = _build_bullets(raw.get("push_back"), clause_by_id, valid_finding_ids, fact_numbers)
+
+    logger.info(
+        "executive findings for %s: headline=%s, working=%d, push_back=%d",
+        document_id,
+        headline_source,
+        len(working),
+        len(push_back),
+    )
+    return ExecutiveFindings(
+        id=str(uuid.uuid4()),
+        document_id=document_id,
+        profile_id=profile.id,
+        headline=headline,
+        headline_source=headline_source,
+        working=working,
+        push_back=push_back,
+        key_facts=key_facts,
+        model=core_settings.openai_model,
+    )
+
+
+def build_key_facts(
+    profile: ContractProfile,
+    clauses: list[Clause],
+    parties: list[Party],
+) -> dict:
+    """The numbers the executive read is allowed to state. Percentages are
+    whole numbers so the LLM can quote them exactly."""
+    role_by_id = {p.id: p.role for p in parties if p.id}
+    party_facts = [
+        {
+            "party_id": pa.party_id,
+            "canonical_name": pa.canonical_name,
+            "role": role_by_id.get(pa.party_id, "unknown"),
+            "favorability_pct": _pct(pa.favorability),
+            "risk_exposure_pct": _pct(pa.risk_exposure),
+            "obligation_count": pa.obligation_count,
+            "right_count": pa.right_count,
+        }
+        for pa in profile.party_analysis
+    ]
+
+    favored = None
+    ranked = sorted(profile.party_analysis, key=lambda pa: pa.favorability, reverse=True)
+    if ranked and (
+        len(ranked) == 1 or ranked[0].favorability - ranked[1].favorability >= _FAVORED_GAP
+    ):
+        favored = {"party_id": ranked[0].party_id, "canonical_name": ranked[0].canonical_name}
+
+    return {
+        "clause_count": len(clauses),
+        "balance_pct": _pct(profile.overall_balance_score),
+        "balance_confidence_pct": _pct(profile.balance_confidence),
+        "favored_party": favored,
+        "parties": party_facts,
+    }
+
+
+def fallback_headline(key_facts: dict) -> str:
+    """Deterministic headline from key facts. Used when the LLM headline fails
+    the number gate. Every number here comes from key_facts by construction."""
+    balance = key_facts["balance_pct"]
+    confidence = key_facts["balance_confidence_pct"]
+    parties = key_facts.get("parties") or []
+    favored = key_facts.get("favored_party")
+
+    if favored:
+        fav = next((p for p in parties if p["party_id"] == favored["party_id"]), None)
+        fav_pct = fav["favorability_pct"] if fav else None
+        first = f"Structurally favorable to {favored['canonical_name']}"
+        if fav_pct is not None:
+            first += f": {fav_pct}% of favorability flows to {favored['canonical_name']}"
+        first += f" (balance {balance}%, confidence {confidence}%)."
+    else:
+        first = (
+            f"Broadly balanced between the parties (balance {balance}%, confidence {confidence}%)."
+        )
+
+    sentences = [first]
+    risk_bearer = max(parties, key=lambda p: p["risk_exposure_pct"], default=None)
+    if risk_bearer and risk_bearer["risk_exposure_pct"] > 0:
+        sentences.append(
+            f"{risk_bearer['canonical_name']} is obligated in "
+            f"{risk_bearer['obligation_count']} of {key_facts['clause_count']} clauses "
+            f"and bears {risk_bearer['risk_exposure_pct']}% of the allocated risk."
+        )
+    return " ".join(sentences)
+
+
+def _build_payload(
+    key_facts: dict,
+    clauses: list[Clause],
+    parties: list[Party],
+    attributions: list[ClauseAttribution],
+    findings: list[TheoryFinding],
+    document_intent: str,
+) -> dict:
+    attr_by_clause = {a.clause_id: a for a in attributions if a.clause_id}
+    return {
+        "document_intent": document_intent,
+        "key_facts": key_facts,
+        "parties": [
+            {"party_id": p.id, "canonical_name": p.canonical_name, "role": p.role}
+            for p in parties
+            if p.id
+        ],
+        "findings": [
+            {
+                "finding_id": f.id,
+                "framework": f.framework,
+                "severity": f.severity,
+                "finding_type": f.finding_type,
+                "summary": f.summary,
+                "source_clause_ids": f.source_clause_ids,
+                "affected_party_id": f.affected_party_id,
+            }
+            for f in findings
+            if f.id
+        ],
+        "clauses": [
+            _clause_payload(c, attr_by_clause.get(c.id))  # type: ignore[arg-type]
+            for c in clauses
+            if c.id
+        ],
+    }
+
+
+def _call_llm(payload: dict) -> dict:
+    client = get_client()
+    response = client.chat.completions.create(
+        model=core_settings.openai_model,
+        messages=[
+            {"role": "system", "content": EXECUTIVE_FINDINGS_PROMPT},
+            {"role": "user", "content": json.dumps(payload)},
+        ],
+        response_format={"type": "json_object"},
+        max_tokens=core_settings.max_tokens,
+        temperature=0,
+    )
+    raw = response.choices[0].message.content or "{}"
+    parsed = safe_parse(raw)
+    if not isinstance(parsed, dict):
+        return {}
+    return parsed
+
+
+def _build_bullets(
+    raw_bullets: object,
+    clause_by_id: dict[str, Clause],
+    valid_finding_ids: set[str | None],
+    fact_numbers: set[str],
+) -> list[ExecutiveBullet]:
+    if not isinstance(raw_bullets, list):
+        return []
+
+    out: list[ExecutiveBullet] = []
+    for raw in raw_bullets:
+        if len(out) >= _MAX_BULLETS:
+            break
+        if not isinstance(raw, dict):
+            continue
+        text = raw.get("text")
+        text = text.strip() if isinstance(text, str) else ""
+        if not text:
+            continue
+
+        source_ids = [s for s in _str_list(raw.get("source_clause_ids")) if s in clause_by_id]
+        if not source_ids:
+            logger.debug("dropping executive bullet with no valid source_clause_ids: %r", text)
+            continue
+
+        allowed = fact_numbers | _numbers_in(
+            *((clause_by_id[s].heading or "") + " " + clause_by_id[s].text for s in source_ids)
+        )
+        stray = _numbers_in(text) - allowed
+        if stray:
+            logger.warning("dropping executive bullet with unsourced numbers %s: %r", stray, text)
+            continue
+
+        finding_ids = [f for f in _str_list(raw.get("finding_ids")) if f in valid_finding_ids]
+        out.append(
+            ExecutiveBullet(text=text, source_clause_ids=source_ids, finding_ids=finding_ids)
+        )
+    return out
+
+
+def _fact_strings(key_facts: dict) -> list[str]:
+    """Everything whose digits the read may quote: the computed numbers, plus
+    party names (a name like "3M Company" must not trip the number gate)."""
+    values: list = [
+        key_facts["clause_count"],
+        key_facts["balance_pct"],
+        key_facts["balance_confidence_pct"],
+    ]
+    for p in key_facts.get("parties") or []:
+        values += [
+            p["canonical_name"],
+            p["favorability_pct"],
+            p["risk_exposure_pct"],
+            p["obligation_count"],
+            p["right_count"],
+        ]
+    return [str(v) for v in values]
+
+
+def _numbers_in(*texts: str) -> set[str]:
+    """Numeric tokens with thousands separators stripped ("1,000" -> "1000")."""
+    return {m.replace(",", "") for t in texts for m in _NUMBER_RE.findall(t)}
+
+
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [v for v in value if isinstance(v, str)]
+
+
+def _pct(x: float) -> int:
+    return round(x * 100)
