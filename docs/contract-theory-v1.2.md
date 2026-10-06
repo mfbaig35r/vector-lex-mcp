@@ -156,9 +156,10 @@ flow continues to work without parent context (just less precise).
 
 ## Issue 2: per-clause-type attribution validator (correctness)
 
-**Status: implemented** (branch `feat/asymmetry-validator`). Validated
-2026-10-05 on the local Annie's Manufacturing run: never-neutral clauses
-recognized went from 10/12 to 12/12. Differences from the plan below:
+**Status: implemented** (merged in #3; reconcile rule superseded by option
+A in "False asymmetry" below, so a re-check no longer replaces a neutral
+first pass, it flags it). Validated 2026-10-05 on the local Annie's
+Manufacturing run. Differences from the plan below:
 
 - The re-check may confirm a clause is genuinely mutual (`mutual: true`),
   recorded on the in-memory `ClauseAttribution.confirmed_mutual`, and the
@@ -174,13 +175,12 @@ recognized went from 10/12 to 12/12. Differences from the plan below:
   immediate no-cure termination for contamination.
 - `asymmetry_recognition_coverage` is reported in the run summary and the
   per-clause warnings are persisted; no migration (the plan's intent).
-- Known limit, out of scope: this catches false NEUTRALS only. Clause [33]
-  (indemnification) is reciprocal (each party indemnifies the other for
-  its own negligence) but the first pass reads it as strongly favoring the
-  customer, and the critical risk_transfer finding and the executive read
-  build on that. A false-ASYMMETRY check (e.g., re-checking never-neutral
-  clauses whose text contains mirrored obligations) is a follow-up. The
-  plan's own symptom below quotes only the first sentence of this clause.
+- Follow-up shipped (branch `fix/false-asymmetry`): false ASYMMETRY. Clause
+  [33] (indemnification) is reciprocal (each party indemnifies the other for
+  its own negligence) but the first pass read it as favoring the customer
+  at 0.75, in June and again on 2026-10-05; a critical risk_transfer
+  finding and the executive read built on it. The plan's own symptom below
+  quotes only the first sentence of this clause. See "False asymmetry".
 
 ### Symptom
 
@@ -329,6 +329,49 @@ are written exactly as they are today; we just write them MORE accurately
 after the re-prompt.
 
 ---
+
+## False asymmetry (follow-up to Issue 2)
+
+**Status: implemented** (branch `fix/false-asymmetry`).
+
+- The second opinion now runs on EVERY never-neutral clause, not only
+  neutral ones, without seeing the first pass (4 parallel calls).
+- Reconciled with option A (decided 2026-10-05, `attribution._reconcile`):
+  only a `mutual` verdict changes an answer.
+  - a `mutual` verdict overrides a one-sided first pass (the [33] fix:
+    mutual in 6/6 runs; no false `mutual` on the other 10 clauses);
+  - any direction change the second opinion proposes, including tilting
+    a neutral first pass, keeps the first pass and sets
+    `direction_disputed`, which validation names in a warning. The second
+    opinion flipped between parties across calls on mixed clauses ([35]
+    termination: customer 3 times, manufacturer 4; [59] liability). This
+    leaves [13] exclusivity (first pass: customer; correct: manufacturer,
+    the exclusive supplier) flagged for review rather than corrected.
+  - On Annie's: recognition 11/12 (92%), [13] and [35] flagged.
+- The theory payload marks confirmed-mutual clauses `"reciprocal": true`,
+  and the theory prompt forbids describing them as one-sided. The theory
+  call sees only the first 400 chars of each clause (`_CLAUSE_TEXT_LIMIT`),
+  and [33]'s reciprocal sentence starts after that.
+- The attribution prompt's "Indemnification, insurance, and liability caps
+  almost always favor one side" heuristic now tells the model to read every
+  sentence first.
+
+Validation (local Annie's run): [33] mutual in every run; the critical
+indemnity finding is gone. A high-severity finding still cites [33] as
+supporting "Manufacturer bears the risk for product quality ... supported
+by insurance and indemnification obligations": literally true (the
+manufacturer indemnifies for its own negligence) but silent on the mirror
+obligation.
+
+Open questions this surfaced:
+- [35] termination is genuinely mixed (the manufacturer's trigger is any
+  obligation failure, the customer's a material breach; only the customer
+  has an immediate no-cure right). Resolved by option A: it stays neutral
+  and is flagged.
+- The 400-char theory excerpt can cut off decisive language in any long
+  clause, not just reciprocal ones.
+- The published canonical.agency read says the indemnity has "no
+  reciprocal protection". The clause text on the same page says otherwise.
 
 ## Issue 3: per-framework theory call (latency)
 

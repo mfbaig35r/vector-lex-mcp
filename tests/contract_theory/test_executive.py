@@ -410,6 +410,31 @@ def test_ids_pasted_into_text_are_stripped_not_fatal(monkeypatch):
     ]
 
 
+def test_bracketed_and_empty_id_labels_are_stripped(monkeypatch):
+    # Regression from the 2026-10-05 replay: bullets ended "[Finding ID:]"
+    # because only parenthesized ids were stripped.
+    uuid_ = "a9f10673-b58a-4c7d-ac2f-eef67f0e37f5"
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "push_back": [
+                _bullet(
+                    f"One-way indemnity. [Finding ID: {uuid_}]",
+                    finding_ids=["finding-indemnity"],
+                ),
+                _bullet("Forecasts are ambiguous. [Finding ID:]", [REBATE]),
+                _bullet("Surcharges shift demand risk (finding_id: ).", [REBATE]),
+            ],
+        },
+    )
+    assert [b.text for b in result.push_back] == [
+        "One-way indemnity.",
+        "Forecasts are ambiguous.",
+        "Surcharges shift demand risk.",
+    ]
+
+
 def test_bullets_capped_at_three(monkeypatch):
     result, _ = _run(
         monkeypatch,

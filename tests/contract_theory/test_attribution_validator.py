@@ -26,7 +26,6 @@ from vectorlex.contract_theory.models.clauses import Clause
 from vectorlex.contract_theory.models.parties import Party
 from vectorlex.contract_theory.pipeline import attribution
 from vectorlex.contract_theory.pipeline.attribution import (
-    _identify_stragglers,
     attribute_clauses,
 )
 from vectorlex.contract_theory.validation.checks import (
@@ -75,27 +74,6 @@ def test_never_neutral_types_are_canonical():
 
 
 # ---------------------------------------------------------------------------
-# Straggler scan
-# ---------------------------------------------------------------------------
-
-
-def test_identify_stragglers_finds_neutral_indemnity():
-    c = _clause(1, "indemnification", "Manufacturer shall indemnify Customer.")
-    assert _identify_stragglers([c], [_neutral(c)]) == [c]
-
-
-def test_identify_stragglers_ignores_neutral_pricing():
-    c = _clause(1, "pricing")
-    assert _identify_stragglers([c], [_neutral(c)]) == []
-
-
-def test_identify_stragglers_ignores_attributed_and_empty():
-    attributed = _clause(1, "indemnification")
-    empty = _clause(2, "exclusivity", text="   ")
-    assert _identify_stragglers([attributed, empty], [_favored(attributed), _neutral(empty)]) == []
-
-
-# ---------------------------------------------------------------------------
 # Re-prompt inside attribute_clauses
 # ---------------------------------------------------------------------------
 
@@ -127,7 +105,13 @@ def _reprompt(monkeypatch, responses: dict[int, dict | Exception]):
     return calls
 
 
-def test_straggler_is_reprompted_and_replaced(monkeypatch, first_pass_all_neutral):
+def test_neutral_first_pass_is_kept_and_flagged_when_second_opinion_tilts(
+    monkeypatch, first_pass_all_neutral
+):
+    # Option A (2026-10-05): only a "mutual" verdict changes an answer. On
+    # Annie's [35] (genuinely mixed termination) the second opinion said
+    # customer in 3 calls and manufacturer in 4, so a tilt from neutral is
+    # flagged for review rather than applied.
     termination = _clause(35, "termination_for_cause")
     calls = _reprompt(
         monkeypatch,
@@ -143,9 +127,10 @@ def test_straggler_is_reprompted_and_replaced(monkeypatch, first_pass_all_neutra
     )
     [a] = attribute_clauses([termination], _parties())
     assert calls == [35]
-    assert a.favored_party_id == CUSTOMER
-    assert a.favorability_delta == 0.25
+    assert a.favored_party_id is None
+    assert a.favorability_delta == 0.0
     assert a.confirmed_mutual is False
+    assert a.direction_disputed is True
 
 
 def test_reprompt_may_confirm_a_mutual_clause(monkeypatch, first_pass_all_neutral):
@@ -195,12 +180,123 @@ def test_invented_party_id_in_reprompt_is_rejected(monkeypatch, first_pass_all_n
     assert a.favorability_delta == 0.0
 
 
-def test_only_stragglers_are_reprompted(monkeypatch, first_pass_all_neutral):
+def test_only_never_neutral_clauses_are_verified(monkeypatch, first_pass_all_neutral):
     clauses = [_clause(1, "pricing"), _clause(2, "notice"), _clause(3, "indemnification")]
     calls = _reprompt(monkeypatch, {3: {"favored_party_id": CUSTOMER, "favorability_delta": 0.5}})
     out = attribute_clauses(clauses, _parties())
     assert calls == [3]
     assert len(out) == 3
+
+
+# ---------------------------------------------------------------------------
+# False asymmetry: the second opinion also runs on clauses the first pass
+# attributed, and wins on direction.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def first_pass_favoring_customer(monkeypatch):
+    """First-pass batch call favors the customer at 0.75 for every clause."""
+
+    def fake_batch(batch, parties):
+        return [
+            {
+                "clause_index": c.clause_index,
+                "favored_party_id": CUSTOMER,
+                "favorability_delta": 0.75,
+            }
+            for c in batch
+        ]
+
+    monkeypatch.setattr(attribution, "_attribute_batch", fake_batch)
+
+
+RECIPROCAL_INDEMNITY = (
+    "Manufacturer shall indemnify, defend, and hold harmless Customer from any third-party "
+    "claim arising out of Manufacturer's negligence. Customer shall indemnify, defend, and "
+    "hold harmless Manufacturer from any third-party claim arising out of Customer's negligence."
+)
+
+
+def test_reciprocal_clause_read_as_one_sided_is_corrected(
+    monkeypatch, first_pass_favoring_customer
+):
+    # Regression from the Annie's run: clause [33] is reciprocal, but the
+    # first pass read it as favoring the customer at 0.75 (in June and again
+    # on 2026-10-05), and a critical finding was built on it.
+    indemnity = _clause(33, "indemnification", RECIPROCAL_INDEMNITY)
+    calls = _reprompt(
+        monkeypatch,
+        {
+            33: {
+                "favored_party_id": None,
+                "favorability_delta": 0.0,
+                "mutual": True,
+                "rationale": "Each party indemnifies the other for its own negligence.",
+            }
+        },
+    )
+    [a] = attribute_clauses([indemnity], _parties())
+    assert calls == [33]
+    assert a.favored_party_id is None
+    assert a.favorability_delta == 0.0
+    assert a.confirmed_mutual is True
+
+
+def test_agreeing_direction_keeps_first_pass_magnitude(monkeypatch, first_pass_favoring_customer):
+    c = _clause(1, "exclusivity")
+    _reprompt(monkeypatch, {1: {"favored_party_id": CUSTOMER, "favorability_delta": 0.5}})
+    [a] = attribute_clauses([c], _parties())
+    assert a.favored_party_id == CUSTOMER
+    assert a.favorability_delta == 0.75
+
+
+def test_conflicting_direction_keeps_first_pass_and_flags_it(
+    monkeypatch, first_pass_favoring_customer
+):
+    # On the Annie's run the second opinion flipped between parties across
+    # calls on mixed clauses ([35], [59]), so a direction conflict is not
+    # auto-resolved: it is kept and surfaced for review.
+    c = _clause(1, "limitation_of_liability")
+    _reprompt(monkeypatch, {1: {"favored_party_id": MANUFACTURER, "favorability_delta": 0.5}})
+    [a] = attribute_clauses([c], _parties())
+    assert a.favored_party_id == CUSTOMER
+    assert a.favorability_delta == 0.75
+    assert a.direction_disputed is True
+
+
+def test_undecided_second_opinion_keeps_first_pass(monkeypatch, first_pass_favoring_customer):
+    # Null without mutual=true is not a verdict.
+    c = _clause(1, "insurance")
+    _reprompt(monkeypatch, {1: {"favored_party_id": None, "favorability_delta": 0.0}})
+    [a] = attribute_clauses([c], _parties())
+    assert a.favored_party_id == CUSTOMER
+    assert a.confirmed_mutual is False
+
+
+def test_second_opinion_failure_keeps_first_pass(monkeypatch, first_pass_favoring_customer):
+    c = _clause(1, "indemnification")
+    _reprompt(monkeypatch, {1: RuntimeError("rate limited")})
+    [a] = attribute_clauses([c], _parties())
+    assert a.favored_party_id == CUSTOMER
+    assert a.favorability_delta == 0.75
+
+
+def test_every_never_neutral_clause_gets_a_second_opinion(
+    monkeypatch, first_pass_favoring_customer
+):
+    clauses = [
+        _clause(i, t)
+        for i, t in enumerate(
+            ["indemnification", "pricing", "insurance", "exclusivity", "notice"], start=1
+        )
+    ]
+    calls = _reprompt(
+        monkeypatch,
+        {i: {"favored_party_id": CUSTOMER, "favorability_delta": 0.5} for i in (1, 3, 4)},
+    )
+    attribute_clauses(clauses, _parties())
+    assert sorted(calls) == [1, 3, 4]
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +319,19 @@ def test_asymmetry_recognition_counts_favored_and_confirmed_mutual():
     assert "exclusivity" in warnings[0]
 
 
+def test_report_names_disputed_clauses_without_failing():
+    c = _clause(7, "exclusivity")
+    disputed = ClauseAttribution(
+        clause_id=c.id, favored_party_id=CUSTOMER, favorability_delta=0.75, direction_disputed=True
+    )
+    parties = [p.model_copy(update={"surface_forms": [p.canonical_name]}) for p in _parties()]
+    report = build_contract_validation_report(
+        clauses=[c], attributions=[disputed], parties=parties, findings=[]
+    )
+    assert report.passed is True
+    assert any("[7]" in w and "disputed" in w for w in report.warnings)
+
+
 def test_asymmetry_recognition_is_vacuous_without_never_neutral_clauses():
     c = _clause(1, "pricing")
     assert validate_asymmetry_recognition([c], [_neutral(c)]) == (1.0, [])
@@ -240,3 +349,20 @@ def test_report_warns_below_threshold_but_does_not_fail():
     assert any("asymmetry recognition" in w for w in report.warnings)
     # The two unrecognized clauses are named individually.
     assert sum("after the asymmetry re-check" in w for w in report.warnings) == 2
+
+
+# ---------------------------------------------------------------------------
+# Theory payload carries the reciprocal verdict. The theory call sees only the
+# first 400 chars of each clause; Annie's [33] reciprocal sentence starts
+# after that, so without this flag the theory layer cannot know.
+# ---------------------------------------------------------------------------
+
+
+def test_theory_payload_marks_confirmed_mutual_clauses_reciprocal():
+    from vectorlex.contract_theory.pipeline.theory import _clause_payload
+
+    c = _clause(33, "indemnification", RECIPROCAL_INDEMNITY)
+    mutual = ClauseAttribution(clause_id=c.id, confirmed_mutual=True)
+    one_sided = _favored(c)
+    assert _clause_payload(c, mutual)["reciprocal"] is True
+    assert "reciprocal" not in _clause_payload(c, one_sided)

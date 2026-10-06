@@ -144,6 +144,11 @@ def _clause_payload(clause: Clause, attribution: ClauseAttribution | None) -> di
                 "attribution_rationale": attribution.rationale,
             }
         )
+        # text_excerpt is clamped, so a mirror-image obligation stated later
+        # in the clause can be cut off (Annie's [33]). Carry the attribution
+        # stage's verdict instead.
+        if attribution.confirmed_mutual:
+            base["reciprocal"] = True
     return base
 
 

@@ -16,6 +16,10 @@ A fourth measure warns but never fails the report:
   asymmetry_recognition_coverage  fraction of NEVER_NEUTRAL clauses that end
                                   attribution favoring a party or confirmed
                                   mutual by the re-check
+
+Clauses whose second opinion favored a different party than the first pass
+(direction_disputed) are also named in a warning, so a reviewer can read
+them; they never fail the report.
 """
 
 from __future__ import annotations
@@ -172,6 +176,15 @@ def build_contract_validation_report(
         warnings.append(
             f"scoring evidence {score_cov:.1%} below threshold {s.scoring_evidence_threshold:.0%}"
         )
+    attr_by_clause = {a.clause_id: a for a in attributions}
+    for c in clauses:
+        a = attr_by_clause.get(c.id)  # type: ignore[arg-type]
+        if a and a.direction_disputed:
+            warnings.append(
+                f"clause [{c.clause_index}] {c.clause_type_canonical} "
+                f"{(c.heading or '')[:40]!r}: direction disputed by the second opinion; "
+                "first pass kept, review recommended"
+            )
     # Warning only: a miss here skews scores but does not invalidate the run.
     if asym_cov < s.asymmetry_recognition_threshold:
         warnings.extend(asym_warnings)
