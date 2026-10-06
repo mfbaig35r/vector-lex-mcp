@@ -438,18 +438,31 @@ None. Pure refactor of the theory pipeline.
 
 ## Issue 4: engine-generated executive findings
 
-**Status: implemented** (branch `feat/executive-findings`). Not yet run
-against live data; the canonical.agency viewer still uses `EXECUTIVE_READS`.
-Differences from the plan below:
+**Status: implemented** (branch `feat/executive-findings`). Validated
+2026-10-05 on a local scratch Postgres (the Supabase project was
+unreachable) against Annie's Manufacturing; the canonical.agency viewer
+still uses `EXECUTIVE_READS`. Differences from the plan below:
 
 - Bullets are `{text, source_clause_ids, finding_ids}` objects, not bare
   strings, so each one carries its citations.
 - A number gate sits beside the citation gate. Key facts (balance,
-  favorability, risk share, obligation counts) are computed from the profile
-  in code, not by the LLM. Headline numbers must come from the key facts;
-  bullet numbers from the key facts or the cited clauses' text. A failing
-  bullet is dropped; a failing headline is replaced by a deterministic one
-  built from the key facts, recorded as `headline_source = 'fallback'`.
+  favorability, risk share, obligation and right counts and their totals)
+  are computed from the profile in code, not by the LLM. Headline numbers
+  must come from the key facts; bullet numbers from the key facts or the
+  cited clauses' text. The gate is typed: "N%" must match a percentage, a
+  bare N a count. A failing bullet is dropped; a failing headline is
+  replaced by a deterministic one built from the key facts, recorded as
+  `headline_source = 'fallback'`.
+- Point of view: a neutral analyst, not either party's advocate. A
+  "working" bullet may not cite a critical finding or its source clauses,
+  and every push_back bullet names the party it disadvantages.
+- Coverage: if push_back omits a critical finding, the finding's own
+  summary is added first, marked `source = 'finding_summary'`.
+- Ids the LLM pastes into bullet text are stripped before the gates run.
+- Known limit: the gates verify numbers, citations, and placement, not
+  wording. The validation run produced one bullet naming the wrong party
+  as supplier and a headline labelling an obligation total as a clause
+  count. Keep a human read before anything is published.
 - Migration is `005_executive_findings.sql`; parent linkage (Issue 1)
   moves to `006_document_parent.sql`.
 - Re-running `analyze_contract` deletes the prior row in the reset stage,

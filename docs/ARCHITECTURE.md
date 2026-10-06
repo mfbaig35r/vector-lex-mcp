@@ -170,9 +170,11 @@ It reads processed documents from `core` and never the other way around. `core` 
    6. THEORY        findings across 5 frameworks (incentive alignment, moral
                     hazard, adverse selection, principal-agent, risk transfer);
                     a finding without sourced clauses is dropped
-   7. EXECUTIVE     buyer-facing headline + "working" / "push back" bullets;
-                    bullets must cite clauses, and every number must come from
-                    key facts computed in code or from the cited clause text
+   7. EXECUTIVE     buyer-facing headline + "working" / "push back" bullets,
+                    written as a neutral analyst; bullets must cite clauses,
+                    every number must come from key facts computed in code or
+                    from the cited clause text, and critical findings can only
+                    appear under "push back"
    8. VALIDATE      attribution coverage, party normalization, scoring evidence
 ```
 

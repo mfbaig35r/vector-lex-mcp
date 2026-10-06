@@ -16,6 +16,15 @@ Design:
          must match a percentage fact and a bare "45" must match a count, so
          a derived total cannot pass by colliding with an unrelated
          percentage. A failing bullet is dropped.
+      3. Point-of-view gate. The read is written by a neutral analyst, so
+         a "working" bullet may not cite a critical finding, or any clause
+         a critical finding rests on: the analysis already judged it the
+         most serious concern in the contract.
+  - Ids the LLM pastes into bullet text ("(finding_id: <uuid>)") are
+    stripped before the gates run; they belong in their own fields.
+  - Coverage. Every critical finding must appear under push_back. If the
+    LLM leaves one out, its own summary (already clause-sourced by the
+    theory layer) is added first, marked source='finding_summary'.
          A failing headline is replaced by a deterministic headline built
          from the key facts, and headline_source records that.
   - Single LLM call. Failure returns None; the orchestrator carries on.
@@ -47,6 +56,10 @@ _MAX_BULLETS = 3
 # described as favoring one of them rather than as balanced.
 _FAVORED_GAP = 0.05
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
+_UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+# A parenthetical that carries an id, e.g. "(finding_id: <uuid>, <uuid>)".
+_ID_PAREN_RE = re.compile(r"\s*\([^()]*" + _UUID + r"[^()]*\)")
+_BARE_ID_RE = re.compile(r"\s*" + _UUID)
 _TOKEN_RE = re.compile(r"(\d+(?:[.,]\d+)*)(\s*(?:%|percent\b))?")
 
 
@@ -77,6 +90,9 @@ def extract_executive_findings(
 
     clause_by_id = {c.id: c for c in clauses if c.id}
     valid_finding_ids = {f.id for f in findings if f.id}
+    critical = [f for f in findings if f.id and f.severity == "critical"]
+    critical_finding_ids = {f.id for f in critical}
+    critical_clause_ids = {c for f in critical for c in f.source_clause_ids}
     fact_pcts, fact_counts = _fact_numbers(key_facts)
 
     headline = raw.get("headline")
@@ -93,8 +109,16 @@ def extract_executive_findings(
         headline_source = "fallback"
 
     facts = (fact_pcts, fact_counts)
-    working = _build_bullets(raw.get("working"), clause_by_id, valid_finding_ids, facts)
+    working = _build_bullets(
+        raw.get("working"),
+        clause_by_id,
+        valid_finding_ids,
+        facts,
+        forbidden_finding_ids=critical_finding_ids,
+        forbidden_clause_ids=critical_clause_ids,
+    )
     push_back = _build_bullets(raw.get("push_back"), clause_by_id, valid_finding_ids, facts)
+    push_back = _ensure_critical_coverage(push_back, findings, clause_by_id, facts)
 
     logger.info(
         "executive findings for %s: headline=%s, working=%d, push_back=%d",
@@ -146,6 +170,10 @@ def build_key_facts(
 
     return {
         "clause_count": len(clauses),
+        # Clauses assigning an obligation / a right to some party. Lets the
+        # read say "N of M obligations" with M computed here, not by the LLM.
+        "obligation_total": sum(p["obligation_count"] for p in party_facts),
+        "right_total": sum(p["right_count"] for p in party_facts),
         "balance_pct": _pct(profile.overall_balance_score),
         "balance_confidence_pct": _pct(profile.balance_confidence),
         "favored_party": favored,
@@ -246,6 +274,8 @@ def _build_bullets(
     clause_by_id: dict[str, Clause],
     valid_finding_ids: set[str | None],
     facts: tuple[set[str], set[str]],
+    forbidden_finding_ids: frozenset[str] | set[str] = frozenset(),
+    forbidden_clause_ids: frozenset[str] | set[str] = frozenset(),
 ) -> list[ExecutiveBullet]:
     if not isinstance(raw_bullets, list):
         return []
@@ -256,8 +286,7 @@ def _build_bullets(
             break
         if not isinstance(raw, dict):
             continue
-        text = raw.get("text")
-        text = text.strip() if isinstance(text, str) else ""
+        text = _strip_ids(raw.get("text"))
         if not text:
             continue
 
@@ -266,21 +295,68 @@ def _build_bullets(
             logger.debug("dropping executive bullet with no valid source_clause_ids: %r", text)
             continue
 
-        # Numbers quoted from a cited clause are verbatim source, so they may
-        # appear with or without a percent sign.
-        cited = _numbers_in(
-            *((clause_by_id[s].heading or "") + " " + clause_by_id[s].text for s in source_ids)
-        )
-        stray = _unsourced(text, facts[0] | cited, facts[1] | cited)
+        stray = _bullet_stray(text, source_ids, clause_by_id, facts)
         if stray:
             logger.warning("dropping executive bullet with unsourced numbers %s: %r", stray, text)
             continue
 
         finding_ids = [f for f in _str_list(raw.get("finding_ids")) if f in valid_finding_ids]
+        if forbidden_finding_ids.intersection(finding_ids) or forbidden_clause_ids.intersection(
+            source_ids
+        ):
+            logger.warning("dropping executive bullet citing a critical finding: %r", text)
+            continue
         out.append(
             ExecutiveBullet(text=text, source_clause_ids=source_ids, finding_ids=finding_ids)
         )
     return out
+
+
+def _ensure_critical_coverage(
+    push_back: list[ExecutiveBullet],
+    findings: list[TheoryFinding],
+    clause_by_id: dict[str, Clause],
+    facts: tuple[set[str], set[str]],
+) -> list[ExecutiveBullet]:
+    """Prepend a bullet for each critical finding push_back does not cite.
+    Critical items go first, then the LLM's bullets, capped at _MAX_BULLETS."""
+    covered = {f for b in push_back for f in b.finding_ids}
+    added: list[ExecutiveBullet] = []
+    for f in findings:
+        if f.severity != "critical" or not f.id or f.id in covered:
+            continue
+        source_ids = [c for c in f.source_clause_ids if c in clause_by_id]
+        text = (f.summary or "").strip()
+        if not source_ids or not text:
+            continue
+        stray = _bullet_stray(text, source_ids, clause_by_id, facts)
+        if stray:
+            logger.warning("critical finding %s summary has unsourced numbers %s", f.id, stray)
+            continue
+        logger.warning("critical finding %s missing from push_back; adding its summary", f.id)
+        added.append(
+            ExecutiveBullet(
+                text=text,
+                source_clause_ids=source_ids,
+                finding_ids=[f.id],
+                source="finding_summary",
+            )
+        )
+    return (added + push_back)[:_MAX_BULLETS]
+
+
+def _bullet_stray(
+    text: str,
+    source_ids: list[str],
+    clause_by_id: dict[str, Clause],
+    facts: tuple[set[str], set[str]],
+) -> set[str]:
+    # Numbers quoted from a cited clause are verbatim source, so they may
+    # appear with or without a percent sign.
+    cited = _numbers_in(
+        *((clause_by_id[s].heading or "") + " " + clause_by_id[s].text for s in source_ids)
+    )
+    return _unsourced(text, facts[0] | cited, facts[1] | cited)
 
 
 def _fact_numbers(key_facts: dict) -> tuple[set[str], set[str]]:
@@ -288,7 +364,11 @@ def _fact_numbers(key_facts: dict) -> tuple[set[str], set[str]]:
     as plain numbers (a name like "3M Company" must not trip the gate)."""
     parties = key_facts.get("parties") or []
     pcts = {str(key_facts["balance_pct"]), str(key_facts["balance_confidence_pct"])}
-    counts = {str(key_facts["clause_count"])}
+    counts = {
+        str(key_facts["clause_count"]),
+        str(key_facts["obligation_total"]),
+        str(key_facts["right_total"]),
+    }
     for p in parties:
         pcts |= {str(p["favorability_pct"]), str(p["risk_exposure_pct"])}
         counts |= {str(p["obligation_count"]), str(p["right_count"])}
@@ -313,6 +393,15 @@ def _unsourced(text: str, pcts: set[str], counts: set[str]) -> set[str]:
 def _numbers_in(*texts: str) -> set[str]:
     """Numeric tokens with thousands separators stripped ("1,000" -> "1000")."""
     return {m.replace(",", "") for t in texts for m in _NUMBER_RE.findall(t)}
+
+
+def _strip_ids(text: object) -> str:
+    if not isinstance(text, str):
+        return ""
+    text = _ID_PAREN_RE.sub("", text)
+    text = _BARE_ID_RE.sub("", text)
+    # Tidy the punctuation a removed id can leave behind: "thin ." -> "thin."
+    return re.sub(r"\s+([.,;:])", r"\1", text).strip()
 
 
 def _str_list(value: object) -> list[str]:

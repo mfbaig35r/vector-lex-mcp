@@ -170,6 +170,8 @@ def test_key_facts_match_profile():
     assert by_id[CUSTOMER]["role"] == "customer"
     assert by_id[MANUFACTURER]["risk_exposure_pct"] == 82
     assert by_id[MANUFACTURER]["obligation_count"] == 21
+    assert facts["obligation_total"] == 28
+    assert facts["right_total"] == 28
 
 
 def test_near_even_favorability_has_no_favored_party():
@@ -237,17 +239,19 @@ def test_headline_with_unsourced_number_falls_back(monkeypatch):
 
 
 def test_derived_total_colliding_with_a_percentage_falls_back(monkeypatch):
-    # Regression from the first live run (2026-10-05): the model summed two
-    # obligation counts (11 + 34) into "34 of 45 total obligations", and 45
-    # slipped through because balance_pct happened to be 45. A bare number
-    # must match a count, not a percentage.
+    # Regression from the first live run (2026-10-05): "34 of 45 total
+    # obligations" passed because balance_pct happened to be 45 and the gate
+    # was untyped. obligation_total is now a key fact, so here the true total
+    # is 44 and the bare 45 can only collide with the percentage. A bare
+    # number must match a count, not a percentage.
     profile = _profile()
     profile.overall_balance_score = 0.45
-    profile.party_analysis[0].obligation_count = 11
+    profile.party_analysis[0].obligation_count = 10
     profile.party_analysis[1].obligation_count = 34
     headline = "Little Lady Foods, Inc. has 34 of 45 total obligations and bears 82% of the risk."
     result, _ = _run(monkeypatch, {"headline": headline}, profile=profile)
     assert result.key_facts["balance_pct"] == 45
+    assert result.key_facts["obligation_total"] == 44
     assert result.headline_source == "fallback"
 
 
@@ -288,7 +292,8 @@ def test_bullet_without_valid_clause_ids_is_dropped(monkeypatch):
             ],
         },
     )
-    assert [b.text for b in result.push_back] == ["Cites the indemnity."]
+    generated = [b.text for b in result.push_back if b.source == "generated"]
+    assert generated == ["Cites the indemnity."]
 
 
 def test_bullet_numbers_must_come_from_facts_or_cited_clauses(monkeypatch):
@@ -308,16 +313,107 @@ def test_bullet_numbers_must_come_from_facts_or_cited_clauses(monkeypatch):
             ],
         },
     )
-    assert [b.text for b in result.push_back] == [
+    generated = [b.text for b in result.push_back if b.source == "generated"]
+    assert generated == [
         "Section 10 caps indemnity at $2,000,000 per occurrence.",
         "Little Lady bears 82% of the allocated risk.",
+    ]
+
+
+def test_working_bullet_may_not_cite_a_critical_finding(monkeypatch):
+    # Regression from the first live run: the critical one-way indemnity
+    # finding was presented as "working" on the grounds that the
+    # manufacturer controls production. A critical finding is a concern by
+    # definition, so it may only appear under push_back.
+    text = "Manufacturer indemnity places risk on the party controlling production."
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "working": [_bullet(text, finding_ids=["finding-indemnity"])],
+            "push_back": [_bullet(text, finding_ids=["finding-indemnity"])],
+        },
+    )
+    assert result.working == []
+    assert [b.finding_ids for b in result.push_back] == [["finding-indemnity"]]
+
+
+def test_obligation_total_is_a_sourced_count(monkeypatch):
+    # The model reaches for "N of M obligations"; M is computed in code.
+    headline = "Little Lady Foods, Inc. holds 21 of 28 obligations and bears 82% of the risk."
+    result, _ = _run(monkeypatch, {"headline": headline})
+    assert result.headline_source == "generated"
+
+
+def test_uncovered_critical_finding_is_added_to_push_back(monkeypatch):
+    # Regression from the live replay: the model pasted finding ids into the
+    # bullet text, the number gate dropped it, and the critical finding
+    # vanished from the read. Coverage is guaranteed from the finding itself.
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "push_back": [_bullet(f"Point {c}.", [REBATE]) for c in "abc"],
+        },
+    )
+    assert len(result.push_back) == 3
+    first = result.push_back[0]
+    assert first.source == "finding_summary"
+    assert first.text == "Manufacturer indemnity shifts third-party liability."
+    assert first.finding_ids == ["finding-indemnity"]
+    assert first.source_clause_ids == [INDEMNITY]
+    assert [b.text for b in result.push_back[1:]] == ["Point a.", "Point b."]
+
+
+def test_covered_critical_finding_is_not_duplicated(monkeypatch):
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "push_back": [_bullet("One-way indemnity.", finding_ids=["finding-indemnity"])],
+        },
+    )
+    assert [b.source for b in result.push_back] == ["generated"]
+
+
+def test_working_bullet_may_not_cite_a_critical_findings_clauses(monkeypatch):
+    # Regression from the live replay: the model kept the indemnity under
+    # "working" by citing its clauses while leaving finding_ids empty.
+    text = "Manufacturer carries product liability as the party controlling production."
+    result, _ = _run(
+        monkeypatch,
+        {"headline": GOOD_HEADLINE, "working": [_bullet(text), _bullet("Rebate works.", [REBATE])]},
+    )
+    assert [b.text for b in result.working] == ["Rebate works."]
+
+
+def test_ids_pasted_into_text_are_stripped_not_fatal(monkeypatch):
+    # Regression from the live replay: every push_back bullet ended with
+    # "(finding_id: <uuid>)" and the uuid digits failed the number gate.
+    uuid_ = "a9f10673-b58a-4c7d-ac2f-eef67f0e37f5"
+    result, _ = _run(
+        monkeypatch,
+        {
+            "headline": GOOD_HEADLINE,
+            "push_back": [
+                _bullet(
+                    f"One-way indemnity disadvantages Little Lady (finding_id: {uuid_}).",
+                    finding_ids=["finding-indemnity"],
+                ),
+                _bullet(f"Rebate terms are thin {uuid_}.", [REBATE]),
+            ],
+        },
+    )
+    assert [b.text for b in result.push_back] == [
+        "One-way indemnity disadvantages Little Lady.",
+        "Rebate terms are thin.",
     ]
 
 
 def test_bullets_capped_at_three(monkeypatch):
     result, _ = _run(
         monkeypatch,
-        {"headline": GOOD_HEADLINE, "working": [_bullet(f"Point {c}.") for c in "abcde"]},
+        {"headline": GOOD_HEADLINE, "working": [_bullet(f"Point {c}.", [REBATE]) for c in "abcde"]},
     )
     assert len(result.working) == 3
 

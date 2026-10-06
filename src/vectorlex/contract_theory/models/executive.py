@@ -7,6 +7,9 @@ class ExecutiveBullet(BaseModel):
     text: str
     source_clause_ids: list[str] = Field(default_factory=list)
     finding_ids: list[str] = Field(default_factory=list)
+    # 'generated' (written by the executive LLM call) or 'finding_summary'
+    # (a critical finding's own summary, added when the LLM left it out).
+    source: str = "generated"
 
 
 class ExecutiveFindings(BaseModel):
