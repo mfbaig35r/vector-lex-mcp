@@ -37,6 +37,28 @@ CANONICAL_CLAUSE_TYPES: tuple[str, ...] = (
 )
 
 
+# Clause types that allocate risk or authority directionally. A neutral
+# attribution on one of these is usually a miss, so attribution re-checks it
+# with a focused single-clause call. Genuinely mutual instances exist (mutual
+# assignment restrictions are common); the re-check may confirm them.
+NEVER_NEUTRAL_CLAUSE_TYPES: frozenset[str] = frozenset(
+    {
+        "indemnification",
+        "insurance",
+        "exclusivity",
+        "non_compete",
+        "limitation_of_liability",
+        "termination_for_cause",
+        "termination_for_convenience",
+        "ip_ownership",
+        "audit_rights",
+        "ai_training_rights",
+        "most_favored_nation",
+        "assignment",
+    }
+)
+
+
 CONTRACT_DOCUMENT_TYPES: tuple[str, ...] = (
     "msa",
     "master_services_agreement",
@@ -108,6 +130,9 @@ class ContractTheorySettings(BaseSettings):
     attribution_coverage_threshold: float = 0.90
     party_normalization_threshold: float = 0.95
     scoring_evidence_threshold: float = 1.0
+    # Fraction of NEVER_NEUTRAL clauses that end attribution either favoring a
+    # party or confirmed mutual. Below this is a warning, never a failure.
+    asymmetry_recognition_threshold: float = 0.90
     benchmark_corpus: str = "sec_exhibit10"
 
     # Bayesian prior strength on per-party favorability. Higher = pull balance

@@ -14,6 +14,10 @@ class ClauseAttribution(BaseModel):
     rationale: str | None = None
     source_span_start: int | None = None
     source_span_end: int | None = None
+    # Set when the asymmetry re-check concluded the clause is genuinely mutual.
+    # In-memory only (read by the validation gate in the same run); not a
+    # column on contract_theory.attributions.
+    confirmed_mutual: bool = False
 
 
 class RiskTransfer(BaseModel):
