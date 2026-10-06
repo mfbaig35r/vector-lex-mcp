@@ -105,7 +105,13 @@ def _reprompt(monkeypatch, responses: dict[int, dict | Exception]):
     return calls
 
 
-def test_straggler_is_reprompted_and_replaced(monkeypatch, first_pass_all_neutral):
+def test_neutral_first_pass_is_kept_and_flagged_when_second_opinion_tilts(
+    monkeypatch, first_pass_all_neutral
+):
+    # Option A (2026-10-05): only a "mutual" verdict changes an answer. On
+    # Annie's [35] (genuinely mixed termination) the second opinion said
+    # customer in 3 calls and manufacturer in 4, so a tilt from neutral is
+    # flagged for review rather than applied.
     termination = _clause(35, "termination_for_cause")
     calls = _reprompt(
         monkeypatch,
@@ -121,9 +127,10 @@ def test_straggler_is_reprompted_and_replaced(monkeypatch, first_pass_all_neutra
     )
     [a] = attribute_clauses([termination], _parties())
     assert calls == [35]
-    assert a.favored_party_id == CUSTOMER
-    assert a.favorability_delta == 0.25
+    assert a.favored_party_id is None
+    assert a.favorability_delta == 0.0
     assert a.confirmed_mutual is False
+    assert a.direction_disputed is True
 
 
 def test_reprompt_may_confirm_a_mutual_clause(monkeypatch, first_pass_all_neutral):

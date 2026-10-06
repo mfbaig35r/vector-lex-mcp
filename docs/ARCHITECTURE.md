@@ -166,9 +166,9 @@ It reads processed documents from `core` and never the other way around. `core` 
    4. ATTRIBUTE     per clause: favored party, obligated party, risk bearer,
                     favorability delta; risk transfers + incentive mechanisms.
                     Every structurally asymmetric clause type gets a second
-                    opinion that quotes both parties' terms; a "mutual" verdict
-                    or a neutral first pass is overridden, a party-vs-party
-                    disagreement is kept and flagged
+                    opinion that quotes both parties' terms; only a "mutual"
+                    verdict changes the answer, any proposed direction change
+                    is kept out and flagged for review
    5. SCORE         per-party rollup and overall balance, Bayesian-smoothed,
                     with a confidence on the balance read
    6. THEORY        findings across 5 frameworks (incentive alignment, moral

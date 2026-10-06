@@ -23,9 +23,9 @@ Design:
     corrects errors in both directions: a neutral result on an asymmetric
     clause, and a one-sided result on a reciprocal one (Annie's [33]: each
     party indemnifies the other, read as favoring the customer at 0.75).
-    Reconciled conservatively, see _reconcile: only a "mutual" verdict or a
-    neutral first pass is overridden; a party-vs-party disagreement is kept
-    and flagged, because the second opinion was not stable on mixed clauses.
+    Reconciled conservatively, see _reconcile: only a "mutual" verdict
+    changes an answer; any direction change the second opinion proposes is
+    kept out and flagged, because it was not stable on mixed clauses.
 
 The output is unpersisted. Caller writes via db.attributions.insert_attributions.
 """
@@ -160,25 +160,25 @@ def _reconcile(
 ) -> ClauseAttribution:
     """Pick the final attribution.
 
-    second says mutual                 -> second, confirmed_mutual
-                                          (fixes reciprocal clauses read as
-                                          one-sided; stable across runs)
-    first neutral, second favors       -> second (the Issue 2 re-check)
-    both favor the same party          -> first (no churn on magnitude)
-    they favor different parties       -> first, direction_disputed
-                                          (the second opinion flipped
-                                          between parties across calls on
-                                          mixed clauses, so it is not
-                                          trusted to overrule)
-    second null without mutual=true    -> first (not a verdict)
+    Only a "mutual" verdict changes the answer (option A, 2026-10-05):
+
+      second says mutual                 -> second, confirmed_mutual
+                                            (fixes reciprocal clauses read
+                                            as one-sided; stable across runs)
+      both favor the same party          -> first (no churn on magnitude)
+      second favors a different party,
+        including from a neutral first   -> first, direction_disputed
+      second null without mutual=true    -> first (not a verdict)
+
+    On mixed clauses the second opinion flipped between parties across
+    calls (Annie's [35]: customer 3 times, manufacturer 4), so a proposed
+    direction change is surfaced for review, never applied.
     """
     if second.favored_party_id is None:
         if raw.get("mutual") is True:
             second.confirmed_mutual = True
             return second
         return first
-    if first.favored_party_id is None:
-        return second
     if second.favored_party_id != first.favored_party_id:
         return first.model_copy(update={"direction_disputed": True})
     return first

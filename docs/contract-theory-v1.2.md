@@ -156,9 +156,10 @@ flow continues to work without parent context (just less precise).
 
 ## Issue 2: per-clause-type attribution validator (correctness)
 
-**Status: implemented** (branch `feat/asymmetry-validator`). Validated
-2026-10-05 on the local Annie's Manufacturing run: never-neutral clauses
-recognized went from 10/12 to 12/12. Differences from the plan below:
+**Status: implemented** (merged in #3; reconcile rule superseded by option
+A in "False asymmetry" below, so a re-check no longer replaces a neutral
+first pass, it flags it). Validated 2026-10-05 on the local Annie's
+Manufacturing run. Differences from the plan below:
 
 - The re-check may confirm a clause is genuinely mutual (`mutual: true`),
   recorded on the in-memory `ClauseAttribution.confirmed_mutual`, and the
@@ -335,16 +336,18 @@ after the re-prompt.
 
 - The second opinion now runs on EVERY never-neutral clause, not only
   neutral ones, without seeing the first pass (4 parallel calls).
-- Reconciled conservatively (`attribution._reconcile`):
+- Reconciled with option A (decided 2026-10-05, `attribution._reconcile`):
+  only a `mutual` verdict changes an answer.
   - a `mutual` verdict overrides a one-sided first pass (the [33] fix:
-    mutual in 5/5 runs; no false `mutual` on the other 10 clauses);
-  - a neutral first pass takes the second opinion (Issue 2 behavior);
-  - a party-vs-party disagreement keeps the first pass and sets
+    mutual in 6/6 runs; no false `mutual` on the other 10 clauses);
+  - any direction change the second opinion proposes, including tilting
+    a neutral first pass, keeps the first pass and sets
     `direction_disputed`, which validation names in a warning. The second
     opinion flipped between parties across calls on mixed clauses ([35]
-    termination, [59] liability), so it is not trusted to overrule. This
+    termination: customer 3 times, manufacturer 4; [59] liability). This
     leaves [13] exclusivity (first pass: customer; correct: manufacturer,
     the exclusive supplier) flagged for review rather than corrected.
+  - On Annie's: recognition 11/12 (92%), [13] and [35] flagged.
 - The theory payload marks confirmed-mutual clauses `"reciprocal": true`,
   and the theory prompt forbids describing them as one-sided. The theory
   call sees only the first 400 chars of each clause (`_CLAUSE_TEXT_LIMIT`),
@@ -363,11 +366,8 @@ obligation.
 Open questions this surfaced:
 - [35] termination is genuinely mixed (the manufacturer's trigger is any
   obligation failure, the customer's a material breach; only the customer
-  has an immediate no-cure right). The Issue 2 path (neutral first pass ->
-  take the second opinion) turns it into a coin flip between parties:
-  3 calls said customer, 4 said manufacturer. Options: apply only `mutual`
-  verdicts and flag every direction change, or require agreement across
-  two or more calls before a direction change applies.
+  has an immediate no-cure right). Resolved by option A: it stays neutral
+  and is flagged.
 - The 400-char theory excerpt can cut off decisive language in any long
   clause, not just reciprocal ones.
 - The published canonical.agency read says the indemnity has "no
