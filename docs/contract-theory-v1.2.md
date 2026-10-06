@@ -156,6 +156,32 @@ flow continues to work without parent context (just less precise).
 
 ## Issue 2: per-clause-type attribution validator (correctness)
 
+**Status: implemented** (branch `feat/asymmetry-validator`). Validated
+2026-10-05 on the local Annie's Manufacturing run: never-neutral clauses
+recognized went from 10/12 to 12/12. Differences from the plan below:
+
+- The re-check may confirm a clause is genuinely mutual (`mutual: true`),
+  recorded on the in-memory `ClauseAttribution.confirmed_mutual`, and the
+  gate counts confirmed-mutual clauses as recognized. Without this the
+  gate warns forever on correct answers: clause [36] here is a mutual
+  assignment clause ("Neither Party may assign...", identical exceptions).
+- The re-check prompt is two-step: list each party's rights, cure periods,
+  carve-outs, and obligations with quotes, then decide from the
+  comparison. The plan's one-line "carefully identify which party is
+  favored" prompt was tested first and returned clause [35] (termination)
+  as strongly favoring the WRONG party (0.75, consistently across runs).
+  The two-step prompt returns the customer, whose only extra right is an
+  immediate no-cure termination for contamination.
+- `asymmetry_recognition_coverage` is reported in the run summary and the
+  per-clause warnings are persisted; no migration (the plan's intent).
+- Known limit, out of scope: this catches false NEUTRALS only. Clause [33]
+  (indemnification) is reciprocal (each party indemnifies the other for
+  its own negligence) but the first pass reads it as strongly favoring the
+  customer, and the critical risk_transfer finding and the executive read
+  build on that. A false-ASYMMETRY check (e.g., re-checking never-neutral
+  clauses whose text contains mirrored obligations) is a follow-up. The
+  plan's own symptom below quotes only the first sentence of this clause.
+
 ### Symptom
 
 Clause [33] "10. Indemnification" on the Manufacturing run came back from
@@ -559,9 +585,9 @@ Deferred to v1.3 or later:
 2. `link_parent_contract` MCP tool + FastAPI route
 3. Parent-context payload builder in orchestrator (test-first)
 4. Theory prompt update for parent_context
-5. `NEVER_NEUTRAL_CLAUSE_TYPES` + attribution prompt hint
-6. Straggler scan + re-prompt in attribution.py (test-first)
-7. `validate_asymmetry_recognition` gate
+5. DONE: `NEVER_NEUTRAL_CLAUSE_TYPES` + attribution prompt hint
+6. DONE: straggler scan + re-prompt in attribution.py (test-first)
+7. DONE: `validate_asymmetry_recognition` gate
 8. Theory prompt split into base + per-framework
 9. Parallel framework execution in theory.py (test-first)
 10. DONE: migration `005_executive_findings.sql` (one new table)

@@ -290,6 +290,7 @@ def analyze_contract(
             "attribution_coverage": val_report.attribution_coverage,
             "party_normalization_coverage": val_report.party_normalization_coverage,
             "scoring_evidence_coverage": val_report.scoring_evidence_coverage,
+            "asymmetry_recognition_coverage": val_report.asymmetry_recognition_coverage,
             "warning_count": len(val_report.warnings),
         },
     )

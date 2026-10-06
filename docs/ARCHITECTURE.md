@@ -164,7 +164,9 @@ It reads processed documents from `core` and never the other way around. `core` 
                     classifies each into a 30-bucket canonical type set
    3. PARTIES       resolve canonical party names plus every surface form
    4. ATTRIBUTE     per clause: favored party, obligated party, risk bearer,
-                    favorability delta; risk transfers + incentive mechanisms
+                    favorability delta; risk transfers + incentive mechanisms.
+                    A neutral result on a structurally asymmetric clause type
+                    is re-checked one clause at a time
    5. SCORE         per-party rollup and overall balance, Bayesian-smoothed,
                     with a confidence on the balance read
    6. THEORY        findings across 5 frameworks (incentive alignment, moral
@@ -175,7 +177,8 @@ It reads processed documents from `core` and never the other way around. `core` 
                     every number must come from key facts computed in code or
                     from the cited clause text, and critical findings can only
                     appear under "push back"
-   8. VALIDATE      attribution coverage, party normalization, scoring evidence
+   8. VALIDATE      attribution coverage, party normalization, scoring evidence;
+                    asymmetry recognition warns but never fails
 ```
 
 Each stage persists before the next one runs. A theory or executive failure leaves the earlier stages in place and the run still succeeds without that output.

@@ -5,11 +5,15 @@ prompts.
 
 from __future__ import annotations
 
-from .config import CANONICAL_CLAUSE_TYPES
+from .config import CANONICAL_CLAUSE_TYPES, NEVER_NEUTRAL_CLAUSE_TYPES
 
 
 def _format_canonical_list() -> str:
     return ", ".join(CANONICAL_CLAUSE_TYPES)
+
+
+def _format_never_neutral_list() -> str:
+    return ", ".join(sorted(NEVER_NEUTRAL_CLAUSE_TYPES))
 
 
 THEORY_FINDINGS_PROMPT = """\
@@ -237,7 +241,59 @@ Output schema:
 """
 
 
-ATTRIBUTION_PROMPT = """\
+ASYMMETRY_REPROMPT = """\
+You are a contract analyst re-checking ONE clause that a first pass marked \
+neutral. Its clause_type_canonical is a structurally asymmetric type: it \
+usually allocates risk or authority to one side. You will be given the \
+PARTIES (party_id, canonical_name, role, surface_forms) and the CLAUSE \
+(heading, clause_type_canonical, text).
+
+Work in two steps.
+
+Step 1, party_terms. For EACH party, list what this clause gives or imposes \
+on that party: rights, remedies, notice and cure periods, carve-outs, \
+obligations, indemnities. Quote the clause's own words for each item. Read \
+every sentence; reciprocal clauses often state one party's term first and \
+the mirror-image term for the other party in a later sentence.
+
+Step 2, decide from the comparison in step 1, not from the first sentence. \
+If the two lists mirror each other, the clause is mutual. If they differ, \
+the party with the extra right, the shorter cure period, or the lighter \
+obligation is favored, and favorability_delta reflects how large the \
+difference is relative to the whole clause (one narrow extra right in an \
+otherwise mirrored clause is 0.25).
+
+If the clause genuinely binds both parties identically (for example, \
+"neither party may assign without the other's consent", with the same \
+exceptions for both), return favored_party_id = null and mutual = true. \
+That is a valid answer; do not invent an asymmetry.
+
+Return:
+- beneficiary_party_id, obligated_party_id, risk_bearer_party_id, \
+favored_party_id: party_ids from the parties list, or null.
+- favorability_delta: float in [0.0, 1.0]; 0.0 when favored_party_id is null. \
+0.25 = mildly favorable, 0.5 = clearly, 0.75 = strongly, 1.0 = unilaterally.
+- mutual: true only if the clause binds both parties identically.
+- rationale: one sentence naming the specific language that decides it.
+
+Use party_ids verbatim. Return ONLY JSON, with party_terms first:
+{
+  "party_terms": [
+    {"party_id": "<party_id>", "terms": ["<quoted term>", ...]}
+  ],
+  "beneficiary_party_id": "<party_id>" | null,
+  "obligated_party_id": "<party_id>" | null,
+  "risk_bearer_party_id": "<party_id>" | null,
+  "favored_party_id": "<party_id>" | null,
+  "favorability_delta": <float>,
+  "mutual": <bool>,
+  "rationale": "<str>"
+}
+"""
+
+
+ATTRIBUTION_PROMPT = (
+    """\
 You are a contract analyst applying contract theory to attribute each clause \
 to the parties it affects.
 
@@ -279,6 +335,14 @@ the party holding the right.
 bearing the obligation).
 - Pricing/payment clauses are often neutral unless one side has unilateral \
 adjustment rights.
+- These clause_type_canonical values are structurally asymmetric and almost \
+never neutral: """
+    + _format_never_neutral_list()
+    + """. For these, do NOT \
+default to favored_party_id = null when uncertain. Identify the favored party \
+even when the clause is partly mutual; the favorability_delta may be modest \
+(0.25) but should be non-zero. Use null only when the clause binds both \
+parties identically.
 
 Rules:
 - Use party_ids verbatim from the parties list. Do not invent ids.
@@ -300,6 +364,7 @@ Output schema:
   ]
 }
 """
+)
 
 
 PARTY_RESOLUTION_PROMPT = """\
