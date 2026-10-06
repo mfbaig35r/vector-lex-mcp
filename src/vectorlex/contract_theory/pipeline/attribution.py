@@ -17,11 +17,15 @@ Design:
     delta=0) so downstream validation can flag them as missing.
   - LLM-returned party_ids are validated against the input set; invalid ids
     are dropped with a warning.
-  - Asymmetry re-check (v1.2). A clause whose canonical type is in
-    NEVER_NEUTRAL_CLAUSE_TYPES that comes back neutral gets one focused
-    single-clause call. A favored result replaces the neutral one; a "mutual"
-    result keeps it neutral and sets confirmed_mutual; a failure keeps the
-    first pass.
+  - Second opinion (v1.2). Every clause whose canonical type is in
+    NEVER_NEUTRAL_CLAUSE_TYPES gets one focused single-clause call that lists
+    each party's terms before deciding, without seeing the first pass. It
+    corrects errors in both directions: a neutral result on an asymmetric
+    clause, and a one-sided result on a reciprocal one (Annie's [33]: each
+    party indemnifies the other, read as favoring the customer at 0.75).
+    Reconciled conservatively, see _reconcile: only a "mutual" verdict or a
+    neutral first pass is overridden; a party-vs-party disagreement is kept
+    and flagged, because the second opinion was not stable on mixed clauses.
 
 The output is unpersisted. Caller writes via db.attributions.insert_attributions.
 """
@@ -31,6 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from ...core.config import settings as core_settings
 from ...core.llm.client import get_client
@@ -45,6 +50,7 @@ logger = logging.getLogger(__name__)
 
 _LLM_CLAUSE_TEXT_LIMIT = 2000
 _DEFAULT_BATCH_SIZE = 10
+_SECOND_OPINION_WORKERS = 4
 
 
 def attribute_clauses(
@@ -99,56 +105,83 @@ def attribute_clauses(
         if c.id and c.id not in handled_clause_ids:
             out.append(_neutral_attribution(c))
 
-    return _recheck_stragglers(clauses, parties, out, valid_party_ids)
+    return _second_opinion(clauses, parties, out, valid_party_ids)
 
 
-def _identify_stragglers(
-    clauses: list[Clause],
-    attributions: list[ClauseAttribution],
-) -> list[Clause]:
-    """Clauses of a never-neutral type, with text, that came back neutral."""
-    attr_by_clause = {a.clause_id: a for a in attributions}
-    stragglers = []
-    for c in clauses:
-        if c.clause_type_canonical not in NEVER_NEUTRAL_CLAUSE_TYPES:
-            continue
-        if not (c.text or "").strip():
-            continue
-        a = attr_by_clause.get(c.id)  # type: ignore[arg-type]
-        if a and a.favored_party_id is None:
-            stragglers.append(c)
-    return stragglers
-
-
-def _recheck_stragglers(
+def _second_opinion(
     clauses: list[Clause],
     parties: list[Party],
     attributions: list[ClauseAttribution],
     valid_party_ids: set[str | None],
 ) -> list[ClauseAttribution]:
-    stragglers = _identify_stragglers(clauses, attributions)
-    if not stragglers:
+    targets = [
+        c
+        for c in clauses
+        if c.id and c.clause_type_canonical in NEVER_NEUTRAL_CLAUSE_TYPES and (c.text or "").strip()
+    ]
+    if not targets:
         return attributions
 
-    replaced: dict[str, ClauseAttribution] = {}
-    for c in stragglers:
+    def _check(c: Clause) -> tuple[Clause, dict | None]:
         try:
-            raw = _reattribute_single(c, parties)
+            return c, _reattribute_single(c, parties)
         except Exception as exc:
-            logger.warning("asymmetry re-check failed for clause %s: %s", c.clause_index, exc)
-            continue
-        a = _build_attribution(c, raw, valid_party_ids)
-        if a.favored_party_id is None:
-            a.confirmed_mutual = raw.get("mutual") is True
-        replaced[c.id] = a  # type: ignore[index]
+            logger.warning("second opinion failed for clause %s: %s", c.clause_index, exc)
+            return c, None
 
-    logger.info(
-        "asymmetry re-check: %d stragglers, %d now favored, %d confirmed mutual",
-        len(stragglers),
-        sum(1 for a in replaced.values() if a.favored_party_id),
-        sum(1 for a in replaced.values() if a.confirmed_mutual),
-    )
+    with ThreadPoolExecutor(max_workers=_SECOND_OPINION_WORKERS) as pool:
+        results = list(pool.map(_check, targets))
+
+    first_by_clause = {a.clause_id: a for a in attributions}
+    replaced: dict[str, ClauseAttribution] = {}
+    for c, raw in results:
+        first = first_by_clause.get(c.id)  # type: ignore[arg-type]
+        if first is None or raw is None:
+            continue
+        final = _reconcile(first, _build_attribution(c, raw, valid_party_ids), raw)
+        if final is not first:
+            logger.info(
+                "second opinion changed clause %s (%s): %s -> %s",
+                c.clause_index,
+                c.clause_type_canonical,
+                first.favored_party_id or "neutral",
+                "mutual" if final.confirmed_mutual else (final.favored_party_id or "neutral"),
+            )
+            replaced[c.id] = final  # type: ignore[index]
+
+    logger.info("second opinion: %d clauses checked, %d changed", len(targets), len(replaced))
     return [replaced.get(a.clause_id, a) for a in attributions]
+
+
+def _reconcile(
+    first: ClauseAttribution,
+    second: ClauseAttribution,
+    raw: dict,
+) -> ClauseAttribution:
+    """Pick the final attribution.
+
+    second says mutual                 -> second, confirmed_mutual
+                                          (fixes reciprocal clauses read as
+                                          one-sided; stable across runs)
+    first neutral, second favors       -> second (the Issue 2 re-check)
+    both favor the same party          -> first (no churn on magnitude)
+    they favor different parties       -> first, direction_disputed
+                                          (the second opinion flipped
+                                          between parties across calls on
+                                          mixed clauses, so it is not
+                                          trusted to overrule)
+    second null without mutual=true    -> first (not a verdict)
+    """
+    if second.favored_party_id is None:
+        if raw.get("mutual") is True:
+            second.confirmed_mutual = True
+            return second
+        return first
+    if first.favored_party_id is None:
+        return second
+    if second.favored_party_id != first.favored_party_id:
+        return first.model_copy(update={"direction_disputed": True})
+    return first
 
 
 def _reattribute_single(clause: Clause, parties: list[Party]) -> dict:

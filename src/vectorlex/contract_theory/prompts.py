@@ -125,6 +125,10 @@ Rules:
 not restate attributions as findings.
 - Do not invent clause_ids. Use only ids from the input clauses list.
 - A finding with empty source_clause_ids will be rejected.
+- A clause marked "reciprocal": true binds both parties with mirror-image \
+terms, even if its text_excerpt shows only one side (excerpts are \
+truncated). Never describe a reciprocal clause as shifting risk to, or \
+favoring, one party.
 - Return ONLY JSON. No markdown, no commentary.
 
 Output schema:
@@ -242,9 +246,11 @@ Output schema:
 
 
 ASYMMETRY_REPROMPT = """\
-You are a contract analyst re-checking ONE clause that a first pass marked \
-neutral. Its clause_type_canonical is a structurally asymmetric type: it \
-usually allocates risk or authority to one side. You will be given the \
+You are a contract analyst giving a second opinion on ONE clause. Its \
+clause_type_canonical is a structurally asymmetric type: it usually \
+allocates risk or authority to one side, but reciprocal versions exist \
+(mutual indemnities, mutual assignment restrictions) and are easy to \
+misread as one-sided from their first sentence. You will be given the \
 PARTIES (party_id, canonical_name, role, surface_forms) and the CLAUSE \
 (heading, clause_type_canonical, text).
 
@@ -324,7 +330,10 @@ beneficiary_party_id. Null when the clause is neutral or mutual.
 Reference specific contract language when possible.
 
 Heuristics:
-- Indemnification, insurance, and liability caps almost always favor one side.
+- Indemnification, insurance, and liability caps usually favor one side, but \
+read every sentence first: a mutual indemnity states one party's obligation \
+and then the mirror-image obligation for the other party. Reciprocal terms \
+with the same scope are neutral.
 - Termination for convenience favors the side holding the right.
 - "Each party agrees" / mutual provisions are usually neutral.
 - Definitions, recitals, table-of-contents, signature blocks are neutral with \

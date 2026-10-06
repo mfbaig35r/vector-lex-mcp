@@ -57,9 +57,12 @@ _MAX_BULLETS = 3
 _FAVORED_GAP = 0.05
 _NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)*")
 _UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-# A parenthetical that carries an id, e.g. "(finding_id: <uuid>, <uuid>)".
-_ID_PAREN_RE = re.compile(r"\s*\([^()]*" + _UUID + r"[^()]*\)")
+# A ( ) or [ ] group that carries an id, e.g. "(finding_id: <uuid>, <uuid>)"
+# or "[Finding ID: <uuid>]".
+_ID_GROUP_RE = re.compile(r"\s*[(\[][^()\[\]]*" + _UUID + r"[^()\[\]]*[)\]]")
 _BARE_ID_RE = re.compile(r"\s*" + _UUID)
+# The label the LLM leaves when it has no id to paste: "[Finding ID:]".
+_EMPTY_ID_LABEL_RE = re.compile(r"\s*[(\[]\s*(?:finding|clause)[ _]?ids?\s*:?\s*[)\]]", re.I)
 _TOKEN_RE = re.compile(r"(\d+(?:[.,]\d+)*)(\s*(?:%|percent\b))?")
 
 
@@ -398,8 +401,9 @@ def _numbers_in(*texts: str) -> set[str]:
 def _strip_ids(text: object) -> str:
     if not isinstance(text, str):
         return ""
-    text = _ID_PAREN_RE.sub("", text)
+    text = _ID_GROUP_RE.sub("", text)
     text = _BARE_ID_RE.sub("", text)
+    text = _EMPTY_ID_LABEL_RE.sub("", text)
     # Tidy the punctuation a removed id can leave behind: "thin ." -> "thin."
     return re.sub(r"\s+([.,;:])", r"\1", text).strip()
 

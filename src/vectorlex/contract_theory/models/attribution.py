@@ -18,6 +18,10 @@ class ClauseAttribution(BaseModel):
     # In-memory only (read by the validation gate in the same run); not a
     # column on contract_theory.attributions.
     confirmed_mutual: bool = False
+    # Set when the second opinion favored a different party than the first
+    # pass. The first pass is kept; validation surfaces it for review.
+    # In-memory only, like confirmed_mutual.
+    direction_disputed: bool = False
 
 
 class RiskTransfer(BaseModel):
